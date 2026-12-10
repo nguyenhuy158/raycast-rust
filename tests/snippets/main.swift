@@ -24,3 +24,18 @@ try library.remove(stamp.id)
 precondition(SnippetLibrary(defaults).items.map(\.body) == ["Hello\nWorld"])
 precondition(!defaults.bool(forKey: SnippetLibrary.expansionKey))
 print("Snippets: date, persistence, duplicate rejection, edit and delete passed")
+
+let pacific = TimeZone(identifier: "America/Los_Angeles")!
+let spring = ISO8601DateFormatter().date(from: "2026-03-07T20:30:00Z")!
+func expanded(_ body: String) -> String {
+    Snippet(id: UUID(), name: "Date fixture", keyword: "", body: body).render(at: spring, timeZone: pacific)
+}
+precondition(expanded(#"🗓 {day format="EEEE"} {datetime offset="+1d +30m" format="yyyy-MM-dd HH:mm Z"}"#) == "🗓 Saturday 2026-03-08 13:00 -0700")
+precondition(expanded(#"{time format="HH:mm" offset=-1h} {date offset="+1M -2d" format="MM-dd"}"#) == "11:30 04-05")
+for template in ["{day}", "{time}", "{datetime}"] { precondition(expanded(template) != template && !expanded(template).isEmpty) }
+let identifiers = expanded("{uuid} {uuid}").split(separator: " ").map(String.init)
+precondition(identifiers.count == 2 && identifiers[0] != identifiers[1] && identifiers.allSatisfy { UUID(uuidString: $0) != nil })
+for invalid in [#"{uuid format="x"}"#, "{time offset=+ 1h}", #"{date format="MM" format="dd"}"#, "{date offset=+999999999999y}"] {
+    precondition(expanded(invalid) == invalid)
+}
+print("Snippet weekday, time, datetime, UUID, DST calendar offsets and invalid placeholders passed")
