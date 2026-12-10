@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
@@ -55,6 +56,26 @@ precondition(legacyAfter == legacyBefore)
 let documents = try reopened.library.documents()
 let matches = documents.filter { $0.matches("unique keyword") }
 precondition(matches.count == 1 && matches[0].title == "Project outline")
+func press(_ characters: String, _ code: Int, _ modifiers: NSEvent.ModifierFlags) -> Bool {
+    let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                                windowNumber: restored.windowNumber, context: nil, characters: characters,
+                                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(code))!
+    return restored.performKeyEquivalent(with: event)
+}
+precondition(press("P", kVK_ANSI_P, [.shift, .command]))
+let pinned = try NoteLibrary(legacy: file).documents()
+precondition(pinned.first?.url == file && pinned.first?.pinnedAt != nil)
+try reopened.library.setPinned(true, for: file)
+let unchangedPin = try reopened.library.pinnedAt(file)
+precondition(unchangedPin == pinned.first?.pinnedAt)
+_ = try reopened.open(secondURL)
+precondition(press("1", kVK_ANSI_1, .command))
+precondition(restored.title == "Test note")
+precondition(press("P", kVK_ANSI_P, [.shift, .command]))
+let unpinned = try reopened.library.documents()
+precondition(unpinned.allSatisfy { $0.pinnedAt == nil })
+let bytesAfterPinning = try Data(contentsOf: file)
+precondition(bytesAfterPinning == legacyBefore)
 let switchedToSecond = try reopened.open(secondURL)
 precondition(switchedToSecond)
 restored.performClose(nil)

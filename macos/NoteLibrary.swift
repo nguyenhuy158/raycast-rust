@@ -5,6 +5,7 @@ struct NoteDocument {
     let url: URL
     let title: String
     let text: String
+    let pinnedAt: Date?
     let modified: Date
 
     func matches(_ query: String) -> Bool {
@@ -24,6 +25,7 @@ struct NoteDocument {
 
 struct NoteLibrary {
     private static let folder = "Notes"
+    private static let pinExtension = "pin"
     private static let selection = "Current"
     private static let fileExtension = "md"
     private static let permissions: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
@@ -66,19 +68,70 @@ struct NoteLibrary {
         return url
     }
 
+    private func pinMarker(_ url: URL) -> URL {
+        directory.appendingPathComponent(url.lastPathComponent).appendingPathExtension(Self.pinExtension)
+    }
+
+    func pinnedAt(_ url: URL) throws -> Date? {
+        do { return try pinMarker(url).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
+        catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError { return nil }
+    }
+
+    func setPinned(_ pinned: Bool, for url: URL) throws {
+        if pinned {
+            guard try pinnedAt(url) == nil else { return }
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: Self.permissions)
+            try Data().write(to: pinMarker(url), options: .withoutOverwriting)
+        } else {
+            do { try FileManager.default.removeItem(at: pinMarker(url)) }
+            catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError { }
+        }
+    }
+
+    private func pinDates(in entries: [URL]) throws -> [URL: Date] {
+        var dates: [URL: Date] = [:]
+        for marker in entries where marker.pathExtension == Self.pinExtension {
+            let name = marker.deletingPathExtension()
+            let url: URL
+            if name.lastPathComponent == legacy.lastPathComponent { url = legacy }
+            else if name.pathExtension == Self.fileExtension, UUID(uuidString: name.deletingPathExtension().lastPathComponent) != nil { url = name }
+            else { continue }
+            dates[url] = try marker.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        }
+        return dates
+    }
+
+    private func entries() throws -> [URL] {
+        do { return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]) }
+        catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError { return [] }
+    }
+
+    func pinnedURLs() throws -> [URL] {
+        try pinDates(in: entries()).filter {
+            let info = try? $0.key.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            return info?.isRegularFile == true && info?.isSymbolicLink != true
+        }
+            .sorted { $0.value == $1.value ? $0.key.path < $1.key.path : $0.value < $1.value }.map(\.key)
+    }
+
     func documents() throws -> [NoteDocument] {
         let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]
-        var files: [URL]
-        do {
-            files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys)
-                .filter { $0.pathExtension == Self.fileExtension && UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil }
-        } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError { files = [] }
+        let entries = try entries()
+        let pins = try pinDates(in: entries)
+        var files = entries.filter { $0.pathExtension == Self.fileExtension && UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil }
         if FileManager.default.fileExists(atPath: legacy.path) { files.append(legacy) }
         return try files.compactMap { url in
             let attributes = try url.resourceValues(forKeys: Set(keys))
             guard attributes.isRegularFile == true, attributes.isSymbolicLink != true else { return nil }
             let text = try read(url)
-            return NoteDocument(url: url, title: NoteDocument.title(for: text), text: text, modified: attributes.contentModificationDate ?? .distantPast)
-        }.sorted { $0.modified == $1.modified ? $0.url.path < $1.url.path : $0.modified > $1.modified }
+            return NoteDocument(url: url, title: NoteDocument.title(for: text), text: text, pinnedAt: pins[url], modified: attributes.contentModificationDate ?? .distantPast)
+        }.sorted {
+            switch ($0.pinnedAt, $1.pinnedAt) {
+            case let (a?, b?): return a == b ? $0.url.path < $1.url.path : a < b
+            case (.some, nil): return true
+            case (nil, .some): return false
+            default: return $0.modified == $1.modified ? $0.url.path < $1.url.path : $0.modified > $1.modified
+            }
+        }
     }
 }
