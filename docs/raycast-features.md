@@ -17,7 +17,7 @@ Clipboard History is in progress in v0.4.0. The floating Markdown note workflow 
 | 3 | Quicklinks (search templates and saved destinations) | Enter a search term for YouTube, Google, Maps, Amazon or Rakuten. Open a saved Canva project in a browser and an Obsidian vault folder in VS Code. |
 | 4 | Emoji Picker (search and copy verified) | Search by name or meaning and insert the chosen emoji into the active text field. |
 | 5 | Calculator (arithmetic, currency and copy) | Evaluate an expression and convert USD to JPY inside the launcher. Press Return to copy the result. |
-| 6 | Snippets | Expand a keyword into saved text or today’s date. For example, typing `td` on January 21, 2026 inserts `20260121_`. |
+| 6 | Snippets (plain text and dates) | Expand a keyword into saved text or today’s date. For example, typing `td` on January 21, 2026 inserts `20260121_`. |
 
 ## Core Features
 
@@ -28,7 +28,7 @@ The 13 features below follow the [Raycast homepage footer](https://www.raycast.c
 - [ ] [Raycast Focus](https://www.raycast.com/core-features/focus)
 - [ ] [Clipboard History](https://www.raycast.com/core-features/clipboard-history)
 - [ ] [Window Management](https://www.raycast.com/core-features/window-management)
-- [ ] [Snippets](https://www.raycast.com/core-features/snippets)
+- [ ] [Snippets](https://www.raycast.com/core-features/snippets) — Create Snippet saves a name, multiline text and an optional keyword. Search Snippets supports copy, paste, edit and delete. Use Actions → Enable Keyword Expansion for accessible editable fields. A snippet with keyword `td` and text `{date format="yyyyMMdd"}_` expands to the local date followed by an underscore. Rich text, sharing and additional placeholders remain open.
 - [ ] [File Search](https://www.raycast.com/core-features/file-search)
 - [ ] [Quicklinks](https://www.raycast.com/core-features/quicklinks)
 - [ ] [Calculator](https://www.raycast.com/core-features/calculator) — arithmetic and currency conversions are available in root search. Dated reference rates are cached for offline use. Time, calendar and physical unit conversions remain open.
