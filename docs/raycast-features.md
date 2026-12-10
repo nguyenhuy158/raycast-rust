@@ -4,13 +4,13 @@ Compared on 2026-12-10 against Raycast Rust 0.3.0. The reference for screen layo
 
 ## Early port priorities
 
-Clipboard History is in progress in v0.4.0. The floating Markdown note workflow is available in v0.5.0. Four other early priorities are pending. The order follows [Umino’s daily Raycast workflows](https://note.com/taraco_mom/n/n025eea326427?hl=en).
+Clipboard History is in progress in v0.4.0. The floating Markdown note workflow is available in v0.5.0. Quicklinks in v0.7.0 includes five web searches and saved website or folder shortcuts with an optional application. Three early priorities are pending. The order follows [Umino’s daily Raycast workflows](https://note.com/taraco_mom/n/n025eea326427?hl=en).
 
 | Priority | Feature | Acceptance scenario on macOS |
 | --- | --- | --- |
 | 1 | [Clipboard History (partial)](clipboard-history.md) | Retrieve and paste an older text, URL, file or image. Pin an image and find it again. |
 | 2 | Raycast Notes (floating Markdown verified) | Open a floating note over another app and enter Markdown headings and lists. |
-| 3 | Quicklinks | Enter a search term for YouTube, Google, Maps, Amazon or Rakuten. Open a saved Canva project in a browser and an Obsidian vault folder in VS Code. |
+| 3 | Quicklinks (search templates and saved destinations) | Enter a search term for YouTube, Google, Maps, Amazon or Rakuten. Open a saved Canva project in a browser and an Obsidian vault folder in VS Code. |
 | 4 | Emoji Picker | Search by name or meaning and insert the chosen emoji into the active text field. |
 | 5 | Calculator | Evaluate an expression and convert USD to JPY inside the launcher. Press Return to copy the result. |
 | 6 | Snippets | Expand a keyword into saved text or today’s date. For example, typing `td` on January 21, 2026 inserts `20260121_`. |

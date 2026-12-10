@@ -39,3 +39,35 @@ impl Catalog {
         })
     }
 }
+
+#[derive(uniffi::Record)]
+pub struct SearchLink {
+    pub name: String,
+    pub template: String,
+}
+
+#[uniffi::export]
+pub fn search_links() -> Vec<SearchLink> {
+    [
+        (
+            "YouTube",
+            "https://www.youtube.com/results?search_query={query}",
+        ),
+        ("Google", "https://www.google.com/search?q={query}"),
+        (
+            "Google Maps",
+            "https://www.google.com/maps/search/?api=1&query={query}",
+        ),
+        ("Amazon", "https://www.amazon.com/s?k={query}"),
+        (
+            "Rakuten",
+            "https://search.rakuten.co.jp/search/mall/{query}/",
+        ),
+    ]
+    .into_iter()
+    .map(|(name, template)| SearchLink {
+        name: name.into(),
+        template: template.into(),
+    })
+    .collect()
+}

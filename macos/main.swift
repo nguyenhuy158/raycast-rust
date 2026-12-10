@@ -23,11 +23,20 @@ private class LauncherPanel: NSPanel {
 private enum SearchResult {
     case application(UInt64)
     case clipboardCommand
+    case createQuicklink
+    case quicklink(Quicklink)
     case notesCommand
     case clip(ClipboardEntry)
 }
 
 private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
+    private let builtInLinks = searchLinks().map { Quicklink(name: $0.name, target: $0.template, application: nil) }
+    private var savedLinks: [Quicklink] {
+        get throws {
+            guard let data = UserDefaults.standard.data(forKey: Quicklink.defaultsKey) else { return [] }
+            return try PropertyListDecoder().decode([Quicklink].self, from: data)
+        }
+    }
     private let catalog = Catalog()
     private lazy var note = FloatingNote()
     private var matches: [SearchResult] = []
@@ -216,6 +225,15 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             matches = history.entries.filter { $0.matches(query, kind: kind) }.map(SearchResult.clip)
         } else {
             matches = catalog.search(query: query).map(SearchResult.application)
+            let links = builtInLinks + ((try? savedLinks) ?? [])
+            let found = links.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }.map(SearchResult.quicklink)
+            if query.isEmpty {
+                matches.append(contentsOf: found)
+                matches.append(.createQuicklink)
+            } else {
+                matches.insert(contentsOf: found, at: 0)
+                if Quicklink.createTitle.localizedCaseInsensitiveContains(query) { matches.insert(.createQuicklink, at: 0) }
+            }
             if query.isEmpty { matches.append(.notesCommand) }
             else if FloatingNote.title.localizedCaseInsensitiveContains(query) { matches.insert(.notesCommand, at: 0) }
             if query.isEmpty { matches.append(.clipboardCommand) }
@@ -245,7 +263,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private func updatePrimaryAction() {
         switch selectedResult {
         case .application: openButton.title = "Open Application  ↵"
-        case .notesCommand, .clipboardCommand: openButton.title = "Open Command  ↵"
+        case .quicklink: openButton.title = "Open Quicklink  ↵"
+        case .createQuicklink, .notesCommand, .clipboardCommand: openButton.title = "Open Command  ↵"
         case .clip: openButton.title = "Paste Entry  ↵"
         case nil: openButton.title = browsingHistory && !history.active ? "Start Recording" : "Open"
         }
@@ -364,6 +383,23 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     @objc private func openSelection() {
+        if case .createQuicklink = selectedResult { createQuicklink(); return }
+        if case let .quicklink(link) = selectedResult {
+            let query = Quicklink.input("Search term")
+            if link.target.contains(Quicklink.placeholder) {
+                guard Quicklink.prompt(link.name, fields: [query], action: "Search"), !query.stringValue.isEmpty else { return }
+            }
+            guard let url = link.destination(query: query.stringValue) else { footer.stringValue = "Invalid quicklink"; return }
+            if let application = link.application {
+                NSWorkspace.shared.open([url], withApplicationAt: application, configuration: .init()) { _, error in
+                    DispatchQueue.main.async {
+                        if let error { self.footer.stringValue = error.localizedDescription } else { self.dismiss() }
+                    }
+                }
+            } else if NSWorkspace.shared.open(url) { dismiss() }
+            else { footer.stringValue = "Could not open quicklink" }
+            return
+        }
         if case .notesCommand = selectedResult { panel.orderOut(nil); note.show(); return }
         if case .clipboardCommand = selectedResult {
             clipboardTypes.selectItem(at: 0)
@@ -397,6 +433,26 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         else { footer.stringValue = "Could not open " + app.name }
     }
 
+    private func createQuicklink() {
+        let name = Quicklink.input("Name")
+        let target = Quicklink.input("Website URL, search template with {query}, or absolute folder path")
+        let opener = Quicklink.input("Optional application name, e.g. Visual Studio Code")
+        guard Quicklink.prompt(Quicklink.createTitle, fields: [name, target, opener], action: "Save") else { return }
+        let title = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let application = opener.stringValue.isEmpty ? nil : NSWorkspace.shared.fullPath(forApplication: opener.stringValue)
+        guard opener.stringValue.isEmpty || application != nil else { footer.stringValue = "Application could not be found"; return }
+        let link = Quicklink(name: title, target: target.stringValue, application: application.map { URL(fileURLWithPath: $0) })
+        guard !title.isEmpty, let url = link.destination(query: "query"),
+              !url.isFileURL || FileManager.default.fileExists(atPath: url.path) else { footer.stringValue = "Enter a name and valid URL or path"; return }
+        do {
+            var links = try savedLinks
+            links.append(link)
+            UserDefaults.standard.set(try PropertyListEncoder().encode(links), forKey: Quicklink.defaultsKey)
+            field.stringValue = title
+            refresh()
+        } catch { footer.stringValue = error.localizedDescription }
+    }
+
     func numberOfRows(in tableView: NSTableView) -> Int { matches.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -410,6 +466,14 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             title = app.name
             type = "Application"
             icon = NSWorkspace.shared.icon(forFile: app.path)
+        case .createQuicklink:
+            title = Quicklink.createTitle
+            type = "Command"
+            icon = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
+        case let .quicklink(link):
+            title = link.name
+            type = "Quicklink"
+            icon = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
         case .notesCommand:
             title = FloatingNote.title
             type = "Command"
