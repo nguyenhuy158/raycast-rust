@@ -18,6 +18,7 @@ private final class NotePanel: NSPanel {
 final class FloatingNote: NSObject, NSTextViewDelegate, NSWindowDelegate {
     static let title = "Raycast Notes"
     static let createTitle = "Create Note"
+    static let dailyTitle = "Create Daily Note"
     static let searchTitle = "Search Notes"
     private static let fileName = "Floating Note.md"
     private static let directoryName = "Raycast Rust"
@@ -100,6 +101,16 @@ final class FloatingNote: NSObject, NSTextViewDelegate, NSWindowDelegate {
     @objc func create() {
         guard save() else { return }
         do { try open(library.create()) } catch { NSApp.presentError(error) }
+    }
+
+    func daily(on day: Date = Date()) {
+        guard save() else { return }
+        do {
+            let result = try library.daily(on: day)
+            if try open(result.url), result.created {
+                editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+            }
+        } catch { NSApp.presentError(error) }
     }
 
     @objc private func togglePin() {

@@ -86,3 +86,24 @@ try nextLaunch.run()
 nextLaunch.waitUntilExit()
 precondition(nextLaunch.terminationStatus == 0)
 print("Floating Markdown formatting, legacy bytes, distinct documents, pending-edit flush, search, switch and last-opened restore passed.")
+
+let date = ISO8601DateFormatter().date(from: "2026-12-31T22:00:00Z")!
+let vietnam = TimeZone(identifier: "Asia/Ho_Chi_Minh")!
+let france = Locale(identifier: "fr_FR")
+let daily = try reopened.library.daily(on: date, timeZone: vietnam, locale: france)
+let initial = try reopened.library.read(daily.url)
+precondition(daily.created && daily.url.lastPathComponent == "2027-01-01.md" && initial.hasPrefix("# ") && initial.contains("janvier") && initial.hasSuffix("\n"))
+try reopened.library.save("# Edited heading\nKeep this text", to: daily.url)
+let repeatDay = try reopened.library.daily(on: date, timeZone: vietnam, locale: .current)
+let edited = try reopened.library.read(repeatDay.url)
+precondition(!repeatDay.created && repeatDay.url == daily.url && edited.hasSuffix("Keep this text"))
+let otherDay = try reopened.library.daily(on: date, timeZone: TimeZone(secondsFromGMT: 0)!)
+precondition(otherDay.created && otherDay.url != daily.url)
+try reopened.library.remember(daily.url)
+let restoredDaily = try NoteLibrary(legacy: file).lastOpened()
+precondition(restoredDaily == daily.url)
+try reopened.library.setPinned(true, for: daily.url)
+let firstPin = try reopened.library.pinnedURLs().first
+let firstResult = try reopened.library.documents().first
+precondition(firstPin?.standardizedFileURL == daily.url.standardizedFileURL && firstResult?.url.standardizedFileURL == daily.url.standardizedFileURL && firstResult?.matches("Keep this text") == true)
+print("Daily note follows local midnight, uses the regional heading and preserves edits, pins, search and last selection")

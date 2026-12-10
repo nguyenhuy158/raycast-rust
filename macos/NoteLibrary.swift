@@ -32,12 +32,16 @@ struct NoteLibrary {
     let legacy: URL
     private var directory: URL { legacy.deletingLastPathComponent().appendingPathComponent(Self.folder, isDirectory: true) }
     private var marker: URL { directory.appendingPathComponent(Self.selection) }
-    private func file(_ id: UUID) -> URL { directory.appendingPathComponent(id.uuidString).appendingPathExtension(Self.fileExtension) }
+    private static let dailyIdentifier = #"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"#
+    private func validID(_ id: String) -> Bool {
+        UUID(uuidString: id) != nil || id.range(of: Self.dailyIdentifier, options: .regularExpression) == id.startIndex..<id.endIndex
+    }
+    private func file(_ id: String) -> URL { directory.appendingPathComponent(id).appendingPathExtension(Self.fileExtension) }
 
     func lastOpened() throws -> URL {
         do {
             let value = try String(contentsOf: marker, encoding: .utf8)
-            if let id = UUID(uuidString: value), FileManager.default.fileExists(atPath: file(id).path) { return file(id) }
+            if validID(value), FileManager.default.fileExists(atPath: file(value).path) { return file(value) }
         } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError { }
         return legacy
     }
@@ -63,9 +67,35 @@ struct NoteLibrary {
 
     func create() throws -> URL {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: Self.permissions)
-        let url = file(UUID())
+        let url = file(UUID().uuidString)
         try Data().write(to: url, options: .withoutOverwriting)
         return url
+    }
+
+    func daily(on day: Date, timeZone: TimeZone = .current, locale: Locale = .current) throws -> (url: URL, created: Bool) {
+        let key = ISO8601DateFormatter()
+        key.formatOptions = [.withFullDate]
+        key.timeZone = timeZone
+        let url = file(key.string(from: day))
+        let manager = FileManager.default
+        func existing() throws -> (url: URL, created: Bool) {
+            let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard info.isRegularFile == true, info.isSymbolicLink != true else { throw CocoaError(.fileReadInvalidFileName) }
+            return (url, false)
+        }
+        if manager.fileExists(atPath: url.path) { return try existing() }
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true, attributes: Self.permissions)
+        let heading = DateFormatter()
+        heading.locale = locale
+        heading.timeZone = timeZone
+        heading.dateStyle = .long
+        let text = "# " + heading.string(from: day) + "\n"
+        let staging = directory.appendingPathComponent(UUID().uuidString)
+        try Data(text.utf8).write(to: staging, options: .withoutOverwriting)
+        defer { try? manager.removeItem(at: staging) }
+        do { try manager.linkItem(at: staging, to: url) }
+        catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileWriteFileExistsError { return try existing() }
+        return (url, true)
     }
 
     private func pinMarker(_ url: URL) -> URL {
@@ -94,7 +124,7 @@ struct NoteLibrary {
             let name = marker.deletingPathExtension()
             let url: URL
             if name.lastPathComponent == legacy.lastPathComponent { url = legacy }
-            else if name.pathExtension == Self.fileExtension, UUID(uuidString: name.deletingPathExtension().lastPathComponent) != nil { url = name }
+            else if name.pathExtension == Self.fileExtension, validID(name.deletingPathExtension().lastPathComponent) { url = name }
             else { continue }
             dates[url] = try marker.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         }
@@ -118,7 +148,7 @@ struct NoteLibrary {
         let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]
         let entries = try entries()
         let pins = try pinDates(in: entries)
-        var files = entries.filter { $0.pathExtension == Self.fileExtension && UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil }
+        var files = entries.filter { $0.pathExtension == Self.fileExtension && validID($0.deletingPathExtension().lastPathComponent) }
         if FileManager.default.fileExists(atPath: legacy.path) { files.append(legacy) }
         return try files.compactMap { url in
             let attributes = try url.resourceValues(forKeys: Set(keys))
