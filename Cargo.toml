@@ -1,0 +1,12 @@
+[package]
+name = "raycast-rust"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+objc = "0.2.7"
+cocoa = "0.26.1"
+
+[profile.release]
+strip = true
+lto = "thin"
