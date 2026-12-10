@@ -2,6 +2,19 @@
 
 Compared on 2026-12-10 against Raycast Rust 0.3.0. The reference for screen layout was the locally installed Raycast 1.104.39. The feature inventory uses the current [Raycast Manual](https://manual.raycast.com/), which also describes newer versions. Scope covers the desktop launcher, bundled tools, extensions and AI at the feature level. Individual Store extensions, iOS features, billing and enterprise administration are outside this inventory.
 
+## Early port priorities
+
+These six features are pending in v0.3.0. The order follows [Umino’s daily Raycast workflows](https://note.com/taraco_mom/n/n025eea326427?hl=en).
+
+| Priority | Feature | Acceptance scenario on macOS |
+| --- | --- | --- |
+| 1 | Clipboard History | Retrieve and paste an older text, URL, file or image. Pin an image and find it again. |
+| 2 | Raycast Notes | Open a floating note over another app and enter Markdown headings and lists. |
+| 3 | Quicklinks | Enter a search term for YouTube, Google, Maps, Amazon or Rakuten. Open a saved Canva project in a browser and an Obsidian vault folder in VS Code. |
+| 4 | Emoji Picker | Search by name or meaning and insert the chosen emoji into the active text field. |
+| 5 | Calculator | Evaluate an expression and convert USD to JPY inside the launcher. Press Return to copy the result. |
+| 6 | Snippets | Expand a keyword into saved text or today’s date. For example, typing `td` on January 21, 2026 inserts `20260121_`. |
+
 ## Core Features
 
 All 13 features listed in the [Raycast homepage footer](https://www.raycast.com/) are pending in v0.3.0. Calculator covers inline calculations and conversions. Raycast MCP refers to the server that exposes Raycast tools to other clients.
