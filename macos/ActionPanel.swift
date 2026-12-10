@@ -119,7 +119,8 @@ final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
 
     func handle(_ key: Int, modifiers: NSEvent.ModifierFlags) -> Bool {
         if key == kVK_Escape || (key == kVK_ANSI_K && modifiers == .command) { finish(nil); return true }
-        if modifiers == .command, let item = items.first(where: { !$0.keyEquivalent.isEmpty && $0.keyEquivalent == NSApp.currentEvent?.charactersIgnoringModifiers }) {
+        if let character = NSApp.currentEvent?.charactersIgnoringModifiers?.lowercased(),
+           let item = items.first(where: { !$0.keyEquivalent.isEmpty && $0.keyEquivalentModifierMask == modifiers && $0.keyEquivalent == character }) {
             finish(item)
             return true
         }
@@ -145,7 +146,8 @@ final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         let item = results[row]
         let label = NSTextField(labelWithString: item.title)
         label.lineBreakMode = .byTruncatingTail
-        let shortcut = item.keyEquivalent == "\r" ? "⌘ ↵" : item.keyEquivalent.isEmpty ? (item === items.first ? "↵" : "") : "⌘ " + item.keyEquivalent.uppercased()
+        let modifierHint = item.keyEquivalentModifierMask.contains(.shift) ? "⇧ ⌘ " : "⌘ "
+        let shortcut = item.keyEquivalent == "\r" ? "⌘ ↵" : item.keyEquivalent.isEmpty ? (item === items.first ? "↵" : "") : modifierHint + item.keyEquivalent.uppercased()
         let hint = NSTextField(labelWithString: shortcut)
         hint.textColor = .secondaryLabelColor
         hint.font = .preferredFont(forTextStyle: .caption1)
