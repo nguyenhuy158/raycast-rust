@@ -9,9 +9,17 @@ let file = fixture.appendingPathComponent("sample.md")
 let sample = "# Test note\n- First item\n- Second item"
 func editor(for note: FloatingNote) -> (NSPanel, NSTextView) {
     note.show()
-    let panel = app.windows.first { $0.title == FloatingNote.title && $0.isVisible } as! NSPanel
+    let panel = app.windows.first { $0.isVisible && $0.contentView is NSScrollView } as! NSPanel
     let scroll = panel.contentView as! NSScrollView
     return (panel, scroll.documentView as! NSTextView)
+}
+let second = "# Project outline\nBody with a unique keyword"
+if let savedPath = CommandLine.arguments.dropFirst().first {
+    let reopened = FloatingNote(url: URL(fileURLWithPath: savedPath))
+    let (panel, editor) = editor(for: reopened)
+    precondition(editor.string == second && panel.title == "Project outline")
+    panel.performClose(nil)
+    exit(0)
 }
 let first = FloatingNote(url: file)
 let (panel, text) = editor(for: first)
@@ -29,4 +37,31 @@ let reopened = FloatingNote(url: file)
 let (restored, newText) = editor(for: reopened)
 precondition(newText.string == sample)
 restored.performClose(nil)
-print("Floating panel, Markdown heading/list formatting, close/save and reload passed")
+let legacyBefore = try Data(contentsOf: file)
+let firstDoc = try reopened.library.documents()
+precondition(firstDoc.count == 1 && firstDoc[0].title == "Test note")
+reopened.create()
+let (_, secondEditor) = editor(for: reopened)
+precondition(secondEditor.string.isEmpty)
+secondEditor.insertText(second, replacementRange: secondEditor.selectedRange())
+let secondURL = try reopened.library.lastOpened()
+precondition(secondURL != file)
+let switchedToLegacy = try reopened.open(file)
+precondition(switchedToLegacy && secondEditor.string == sample)
+let writtenSecond = try String(contentsOf: secondURL, encoding: .utf8)
+precondition(writtenSecond == second)
+let legacyAfter = try Data(contentsOf: file)
+precondition(legacyAfter == legacyBefore)
+let documents = try reopened.library.documents()
+let matches = documents.filter { $0.text.localizedStandardContains("unique keyword") }
+precondition(matches.count == 1 && matches[0].title == "Project outline")
+let switchedToSecond = try reopened.open(secondURL)
+precondition(switchedToSecond)
+restored.performClose(nil)
+let nextLaunch = Process()
+nextLaunch.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+nextLaunch.arguments = [file.path]
+try nextLaunch.run()
+nextLaunch.waitUntilExit()
+precondition(nextLaunch.terminationStatus == 0)
+print("Floating Markdown formatting, legacy bytes, distinct documents, pending-edit flush, search, switch and last-opened restore passed.")

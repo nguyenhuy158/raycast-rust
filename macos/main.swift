@@ -38,6 +38,7 @@ private enum SearchResult {
     case emojiCommand
     case focusCommand
     case settingsCommand
+    case createNote, searchNotes, noteDocument(NoteDocument)
     case notesCommand
     case clip(ClipboardEntry)
 }
@@ -55,7 +56,14 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private let catalog = Catalog()
     private let focusStore = FocusStore()
     private lazy var focus = FocusPanel(store: focusStore)
-    private lazy var note = FloatingNote()
+    private lazy var note: FloatingNote = {
+        let note = FloatingNote()
+        note.requestBrowse = { [weak self] in self?.searchNotes() }
+        return note
+    }()
+    private var noteSearchID: UUID?
+    private var noteDocuments: [NoteDocument] = []
+    private var noteSearchStatus: String?
     private var matches: [SearchResult] = []
     private static let emojiTitle = "Emoji Picker"
     private static let clipboardTitle = "Clipboard History"
@@ -248,6 +256,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         fileSearch.cancel()
         browsingSchedule = false
         schedule.clear()
+        noteSearchID = nil
+        noteDocuments = []
         browsingFiles = false
         browsingSnippets = false
         browsingEmoji = false
@@ -324,7 +334,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         var rootSection = "Results"
         var calculatorStatus: String?
         clipboardTypes.isHidden = !browsingHistory
-        if browsingSnippets {
+        if noteSearchID != nil {
+            matches = noteDocuments.filter { query.isEmpty || $0.text.localizedStandardContains(query) || $0.title.localizedStandardContains(query) }.map(SearchResult.noteDocument)
+        } else if browsingSnippets {
             matches = snippetLibrary.items.filter { $0.matches(query) }.map(SearchResult.snippet)
         } else if browsingEmoji {
             matches = searchEmoji(query: query).map(SearchResult.emoji)
@@ -365,8 +377,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             let focusTitle = focusStore.current == nil ? FocusStore.startTitle : FocusStore.activeTitle
             if query.isEmpty { matches.append(.focusCommand) }
             else if focusTitle.localizedCaseInsensitiveContains(query) { matches.insert(.focusCommand, at: 0) }
-            if query.isEmpty { matches.append(.notesCommand) }
-            else if FloatingNote.title.localizedCaseInsensitiveContains(query) { matches.insert(.notesCommand, at: 0) }
+            let noteCommands: [(String, SearchResult)] = [(FloatingNote.title, .notesCommand), (FloatingNote.createTitle, .createNote), (FloatingNote.searchTitle, .searchNotes)]
+            let matchingNotes = noteCommands.filter { query.isEmpty || $0.0.localizedCaseInsensitiveContains(query) }.map { $0.1 }
+            if query.isEmpty { matches.append(contentsOf: matchingNotes) } else { matches.insert(contentsOf: matchingNotes, at: 0) }
             if query.isEmpty { matches.append(.clipboardCommand) }
             else if Self.clipboardTitle.localizedCaseInsensitiveContains(query) { matches.insert(.clipboardCommand, at: 0) }
             let favoriteSnippets = Set(favorites.ids.compactMap { id -> UUID? in
@@ -420,6 +433,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             section.stringValue = Snippet.searchTitle
             footer.stringValue = matches.isEmpty ? "Create a snippet from Actions" : "Esc to return"
         }
+        if noteSearchID != nil {
+            section.stringValue = FloatingNote.searchTitle
+            footer.stringValue = noteSearchStatus ?? (matches.isEmpty ? "No matching notes" : "Return to open note")
+        }
         actions.isEnabled = browsingSnippets || browsingHistory || !matches.isEmpty
         openButton.isEnabled = !matches.isEmpty || (browsingHistory && !history.active)
         updatePrimaryAction()
@@ -450,6 +467,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .calendarEnable: openButton.title = "Enable Access  ↵"
         case .calendarSettings: openButton.title = "Open Settings  ↵"
         case .scheduleCommand: openButton.title = "Open Command  ↵"
+        case .noteDocument: openButton.title = "Open Note  ↵"
         case .fileCommand: openButton.title = "Open Command  ↵"
         case let .file(file):
             openButton.title = "Open  ↵"
@@ -463,7 +481,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .emoji: openButton.title = canInsert ? "Insert Emoji  ↵" : "Copy Emoji  ↵"
         case .application: openButton.title = "Open Application  ↵"
         case .quicklink: openButton.title = "Open Quicklink  ↵"
-        case .emojiCommand, .createQuicklink, .notesCommand, .focusCommand, .settingsCommand, .clipboardCommand: openButton.title = "Open Command  ↵"
+        case .emojiCommand, .createQuicklink, .notesCommand, .createNote, .searchNotes, .focusCommand, .settingsCommand, .clipboardCommand: openButton.title = "Open Command  ↵"
         case .clip: openButton.title = "Paste Entry  ↵"
         case nil: openButton.title = browsingHistory && !history.active ? "Start Recording" : "Open"
         }
@@ -542,7 +560,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         switch key {
         case kVK_Escape:
-            if browsingHistory || browsingEmoji || browsingSnippets || browsingFiles || browsingSchedule { show() } else { dismiss() }
+            if browsingHistory || browsingEmoji || browsingSnippets || browsingFiles || browsingSchedule || noteSearchID != nil { show() } else { dismiss() }
         case kVK_Return, kVK_ANSI_KeypadEnter: openSelection()
         case kVK_UpArrow: select(table.selectedRow - 1)
         case kVK_DownArrow: select(table.selectedRow + 1)
@@ -618,6 +636,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             items.append(("Refresh Schedule", #selector(refreshSchedule)))
             if schedule.enabled { items.append(("Disable Calendar Access", #selector(disableSchedule))) }
             choices = items
+        } else if noteSearchID != nil {
+            choices = [("Open Note", #selector(openSelection))]
         } else if browsingFiles {
             choices = [("Open", #selector(openSelection)), (FileViewer.revealTitle(), #selector(revealFile))]
         } else if browsingSnippets || selectedSnippet != nil {
@@ -879,6 +899,17 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         if case .settingsCommand = selectedResult { showSettings(); return }
         if case .focusCommand = selectedResult { panel.orderOut(nil); focus.show(); return }
+        if case .createNote = selectedResult { panel.orderOut(nil); note.create(); return }
+        if case .searchNotes = selectedResult { searchNotes(); return }
+        if case let .noteDocument(document) = selectedResult {
+            do {
+                guard try note.open(document.url) else { return }
+                panel.orderOut(nil)
+                noteSearchID = nil
+                noteDocuments = []
+            } catch { footer.stringValue = error.localizedDescription }
+            return
+        }
         if case .notesCommand = selectedResult { panel.orderOut(nil); note.show(); return }
         if case .clipboardCommand = selectedResult {
             clipboardTypes.selectItem(at: 0)
@@ -897,6 +928,29 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         guard let app = application(at: table.selectedRow) else { return }
         if NSWorkspace.shared.open(URL(fileURLWithPath: app.path)) { dismiss() }
         else { footer.stringValue = "Could not open " + app.name }
+    }
+
+    private func searchNotes() {
+        guard note.save() else { return }
+        note.hide()
+        show()
+        let request = UUID()
+        noteSearchID = request
+        noteSearchStatus = "Loading notes…"
+        field.placeholderString = "Search notes by title or content…"
+        refresh()
+        let library = note.library
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try library.documents() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.noteSearchID == request else { return }
+                do {
+                    self.noteDocuments = try result.get()
+                    self.noteSearchStatus = nil
+                } catch { self.noteSearchStatus = error.localizedDescription }
+                self.refresh()
+            }
+        }
     }
 
     private func showSnippets(_ query: String) {
@@ -1105,6 +1159,14 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             title = focusStore.current == nil ? FocusStore.startTitle : FocusStore.activeTitle
             icon = NSImage(systemSymbolName: "scope", accessibilityDescription: nil)
             type = "Command"
+        case let .noteDocument(document):
+            title = document.title
+            type = "Note"
+            icon = NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil)
+        case .createNote, .searchNotes:
+            if case .createNote = matches[row] { title = FloatingNote.createTitle } else { title = FloatingNote.searchTitle }
+            type = "Command"
+            icon = NSImage(systemSymbolName: "note.text", accessibilityDescription: nil)
         case .notesCommand:
             title = FloatingNote.title
             type = "Command"

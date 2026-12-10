@@ -2,6 +2,8 @@ import AppKit
 
 final class FloatingNote: NSObject, NSTextViewDelegate, NSWindowDelegate {
     static let title = "Raycast Notes"
+    static let createTitle = "Create Note"
+    static let searchTitle = "Search Notes"
     private static let fileName = "Floating Note.md"
     private static let directoryName = "Raycast Rust"
     private static let inset: CGFloat = 16
@@ -9,14 +11,15 @@ final class FloatingNote: NSObject, NSTextViewDelegate, NSWindowDelegate {
     private let editor = NSTextView()
     private let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
                                 styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-    private let url: URL
-    private var loaded = false
+    let library: NoteLibrary
+    var requestBrowse: (() -> Void)?
+    private var opened: URL?
     private var dirty = false
     private var saveTimer: Timer?
     private static let saveDelay: TimeInterval = 0.35
 
     init(url: URL) {
-        self.url = url
+        library = NoteLibrary(legacy: url)
         super.init()
         panel.title = Self.title
         panel.level = .floating
@@ -24,6 +27,21 @@ final class FloatingNote: NSObject, NSTextViewDelegate, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isReleasedWhenClosed = false
         panel.delegate = self
+        let createButton = NSButton(image: NSImage(systemSymbolName: "plus", accessibilityDescription: Self.createTitle)!, target: self, action: #selector(create))
+        let browseButton = NSButton(image: NSImage(systemSymbolName: "list.bullet", accessibilityDescription: Self.searchTitle)!, target: self, action: #selector(browse))
+        for (button, title, key) in [(createButton, Self.createTitle, "n"), (browseButton, Self.searchTitle, "p")] {
+            button.bezelStyle = .accessoryBarAction
+            button.toolTip = title
+            button.setAccessibilityLabel(title)
+            button.keyEquivalent = key
+            button.keyEquivalentModifierMask = [.command]
+        }
+        let tools = NSTitlebarAccessoryViewController()
+        let buttons = NSStackView(views: [browseButton, createButton])
+        buttons.frame.size = buttons.fittingSize
+        tools.layoutAttribute = .right
+        tools.view = buttons
+        panel.addTitlebarAccessoryViewController(tools)
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -46,20 +64,40 @@ final class FloatingNote: NSObject, NSTextViewDelegate, NSWindowDelegate {
     }
 
     func show() {
-        if !loaded {
-            do { editor.string = try String(contentsOf: url, encoding: .utf8) }
-            catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError { editor.string = "" }
-            catch { NSApp.presentError(error); return }
-            loaded = true
+        do { try open(opened ?? library.lastOpened()) } catch { NSApp.presentError(error) }
+    }
+
+    @objc func create() {
+        guard save() else { return }
+        do { try open(library.create()) } catch { NSApp.presentError(error) }
+    }
+
+    @objc private func browse() { requestBrowse?() }
+
+    func hide() { panel.orderOut(nil) }
+
+    @discardableResult
+    func open(_ url: URL) throws -> Bool {
+        if opened != url {
+            guard save() else { return false }
+            let text = try library.read(url)
+            try library.remember(url)
+            saveTimer?.invalidate()
+            editor.undoManager?.removeAllActions()
+            editor.string = text
+            editor.setSelectedRange(NSRange(location: 0, length: 0))
+            opened = url
             format()
         }
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(editor)
+        return true
     }
 
     private func format() {
         guard let storage = editor.textStorage else { return }
+        panel.title = NoteDocument.title(for: editor.string)
         let source = editor.string as NSString
         storage.beginEditing()
         let body = NSFont.systemFont(ofSize: NSFont.systemFontSize)
@@ -91,11 +129,9 @@ final class FloatingNote: NSObject, NSTextViewDelegate, NSWindowDelegate {
     }
 
     func save() -> Bool {
-        guard dirty else { return true }
+        guard dirty, let opened else { return true }
         do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
-            try editor.string.write(to: url, atomically: true, encoding: .utf8)
+            try library.save(editor.string, to: opened)
             dirty = false
             return true
         } catch { NSApp.presentError(error); return false }
