@@ -1014,6 +1014,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 }
                 items = [("Copy Entry", #selector(copyEntry)), ("Rename Entry…", #selector(renameEntry)),
                          (entry.pinned ? "Unpin" : "Pin", #selector(pinEntry)), ("Delete Entry", #selector(deleteEntry))]
+                if entry.supportsSnippet { items.append((ClipboardEntry.saveAsSnippetTitle, #selector(saveClipAsSnippet))) }
             }
             items.append((SequenceCommand.paste.rawValue, #selector(pasteSequentially)))
             items.append((SequenceCommand.reset.rawValue, #selector(resetSequence)))
@@ -1721,19 +1722,31 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
     }
 
+    @objc private func saveClipAsSnippet() {
+        guard let entry = selectedClip else { return }
+        guard let text = entry.snippetText() else {
+            footer.stringValue = "This entry has no readable snippet text."
+            return
+        }
+        showSnippetEditor(nil, initialText: text)
+    }
+
     @objc private func createSnippet() { showSnippetEditor(nil) }
 
     @objc private func editSnippet() {
         if case let .snippet(item) = selectedResult { showSnippetEditor(item) }
     }
 
-    private func showSnippetEditor(_ item: Snippet?) {
+    private func showSnippetEditor(_ item: Snippet?, initialText: String = "") {
         guard let container = panel.contentView else { return }
-        snippetEditor = SnippetEditor(existing: item, library: snippetLibrary, in: container) { [weak self] saved in
+        snippetEditor = SnippetEditor(existing: item, initialText: initialText, library: snippetLibrary, in: container) { [weak self] saved in
             guard let self else { return }
             self.snippetEditor?.removeFromSuperview()
             self.snippetEditor = nil
-            if let saved { self.showSnippets(saved.name) } else { self.panel.makeFirstResponder(self.field) }
+            if let saved {
+                self.browsingHistory = false
+                self.showSnippets(saved.name)
+            } else { self.panel.makeFirstResponder(self.field) }
         }
     }
 

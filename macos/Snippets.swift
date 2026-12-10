@@ -236,7 +236,7 @@ final class SnippetEditor: NSView {
     private let id: UUID
     private let finish: (Snippet?) -> Void
 
-    init(existing: Snippet?, library: SnippetLibrary, in container: NSView, finish: @escaping (Snippet?) -> Void) {
+    init(existing: Snippet?, initialText: String = "", library: SnippetLibrary, in container: NSView, finish: @escaping (Snippet?) -> Void) {
         self.library = library
         self.id = existing?.id ?? UUID()
         self.finish = finish
@@ -256,7 +256,7 @@ final class SnippetEditor: NSView {
         body.isAutomaticQuoteSubstitutionEnabled = false
         body.isAutomaticDashSubstitutionEnabled = false
         body.font = .systemFont(ofSize: NSFont.systemFontSize)
-        body.string = existing?.body ?? ""
+        body.string = existing?.body ?? initialText
         body.setAccessibilityLabel("Snippet Text")
         let scroll = NSScrollView()
         scroll.borderType = .bezelBorder
