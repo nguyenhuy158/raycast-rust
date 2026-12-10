@@ -632,6 +632,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if let actionPanel {
             return actionPanel.handle(key, modifiers: NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? [])
         }
+        if key == kVK_ANSI_Period, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           case .noteDocument = selectedResult { toggleSelectedNotePin(); return true }
         if let editor = snippetEditor {
             if key == kVK_Escape { editor.cancel(); return true }
             if [kVK_Return, kVK_ANSI_KeypadEnter].contains(key), NSApp.currentEvent?.modifierFlags.contains(.command) == true {
@@ -881,7 +883,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             if schedule.enabled { items.append(("Disable Calendar Access", #selector(disableSchedule))) }
             choices = items
         } else if noteSearchID != nil {
-            choices = [("Open Note", #selector(openSelection))]
+            if case let .noteDocument(document) = selectedResult {
+                choices = [("Open Note", #selector(openSelection)), (document.pinnedAt == nil ? FloatingNote.pinTitle : FloatingNote.unpinTitle, #selector(toggleSelectedNotePin))]
+            } else { choices = [] }
         } else if browsingFiles {
             choices = [("Open", #selector(openSelection)), (FilePreview.title, #selector(quickLookFile)), (FileViewer.revealTitle(), #selector(revealFile))]
         } else if browsingSnippets || selectedSnippet != nil {
@@ -966,6 +970,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             item.keyEquivalentModifierMask = [.command, .shift]
             item.target = self
         }
+        if noteSearchID != nil { menu.items.first { $0.action == #selector(toggleSelectedNotePin) }?.keyEquivalent = "." }
         if browsingFiles { menu.items.first { $0.action == #selector(quickLookFile) }?.keyEquivalent = "y" }
         if browsingSchedule { menu.items.first { $0.action == #selector(joinSelectedEvent) }?.keyEquivalent = "\r" }
         if browsingHistory {
@@ -1401,6 +1406,14 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         else { footer.stringValue = "Could not open " + app.name }
     }
 
+    @objc private func toggleSelectedNotePin() {
+        guard case let .noteDocument(document) = selectedResult else { return }
+        do {
+            try note.library.setPinned(document.pinnedAt == nil, for: document.url)
+            loadNoteDocuments(selecting: document.url)
+        } catch { footer.stringValue = error.localizedDescription }
+    }
+
     private func clearNoteSearch() {
         guard noteSearchID != nil else { return }
         noteSearchID = nil
@@ -1413,10 +1426,14 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         guard note.save() else { return }
         note.hide()
         show()
+        field.placeholderString = "Search notes by title or content…"
+        loadNoteDocuments()
+    }
+
+    private func loadNoteDocuments(selecting url: URL? = nil) {
         let request = UUID()
         noteSearchID = request
         noteSearchStatus = "Loading notes…"
-        field.placeholderString = "Search notes by title or content…"
         refresh()
         let library = note.library
         DispatchQueue.global(qos: .userInitiated).async {
@@ -1428,6 +1445,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                     self.noteSearchStatus = nil
                 } catch { self.noteSearchStatus = error.localizedDescription }
                 self.refresh()
+                if let url, let index = self.matches.firstIndex(where: {
+                    if case let .noteDocument(document) = $0 { return document.url == url }
+                    return false
+                }) { self.select(index) }
             }
         }
     }
@@ -1884,8 +1905,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             type = "Command"
         case let .noteDocument(document):
             title = document.title
-            type = "Note"
-            icon = NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil)
+            type = document.pinnedAt == nil ? "Note" : "Pinned Note"
+            icon = NSImage(systemSymbolName: document.pinnedAt == nil ? "doc.text" : "pin.fill", accessibilityDescription: nil)
         case .createNote, .searchNotes:
             if case .createNote = matches[row] { title = FloatingNote.createTitle } else { title = FloatingNote.searchTitle }
             type = "Command"
