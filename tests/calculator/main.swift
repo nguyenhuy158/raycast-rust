@@ -43,6 +43,9 @@ let board = NSPasteboard.withUniqueName()
 defer { board.releaseGlobally() }
 precondition(CalculatorAnswer.arithmetic("24*7")!.copy(to: board))
 precondition(board.string(forType: .string) == "168")
+precondition(CalculatorAnswer.units("10ft in m", locale: Locale(identifier: "en_US"))!.copy(to: board))
+precondition(board.string(forType: .string) == "3.048 m")
+precondition(CalculatorAnswer.units("10ft in m", locale: Locale(identifier: "vi_VN"))!.answer == "3,048 m")
 RatesFixture.offline = true
 let reopened = CurrencyCalculator(defaults: prefs, session: session)
 precondition(reopened.evaluate(query) {}.answer?.answer == result.answer && RatesFixture.requests == 1)
