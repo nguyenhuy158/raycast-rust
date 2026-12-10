@@ -26,9 +26,6 @@ The index is built at startup. Typing searches precomputed lowercase names in me
 
 ## Remaining Raycast features
 
-- [ ] File search and quicklinks
-- [ ] Clipboard history and snippets
-- [ ] Calculator expressions and script commands
-- [ ] Extension API and store compatibility
+See the [macOS feature checklist](raycast-features.md) for verified, partial and missing features.
 
 The original installed executable directory exposed zero Swift source units to Rust Anything. REA reported that its local native analysis providers were unavailable. The comparison above uses observable UI behavior. Ranking equivalence across the full Raycast catalog, Intel builds and Apple notarization are unverified.
