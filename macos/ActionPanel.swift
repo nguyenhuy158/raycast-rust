@@ -146,7 +146,8 @@ final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         let item = results[row]
         let label = NSTextField(labelWithString: item.title)
         label.lineBreakMode = .byTruncatingTail
-        let modifierHint = item.keyEquivalentModifierMask.contains(.shift) ? "⇧ ⌘ " : "⌘ "
+        let modifiers = item.keyEquivalentModifierMask
+        let modifierHint = (modifiers.contains(.shift) ? "⇧ " : "") + (modifiers.contains(.option) ? "⌥ " : "") + "⌘ "
         let shortcut = item.keyEquivalent == "\r" ? "⌘ ↵" : item.keyEquivalent.isEmpty ? (item === items.first ? "↵" : "") : modifierHint + item.keyEquivalent.uppercased()
         let hint = NSTextField(labelWithString: shortcut)
         hint.textColor = .secondaryLabelColor
