@@ -114,7 +114,8 @@ enum ClipboardImageText: String, CaseIterable {
 
 struct ClipboardEntry: Codable, Equatable {
     let id: UUID
-    let items: [[String: Data]]
+    var items: [[String: Data]]
+    var copiedAt: Date?
     let label: String
     var pinned: Bool
     var customName: String?
@@ -243,6 +244,7 @@ final class ClipboardHistory {
     private let board: NSPasteboard
     private let archive: URL
     private var archiveReadError: Error?
+    var pasteboardVersion: Int { board.changeCount }
     private var observed: Int
     private var timer: Timer?
     private var recognizing = false
@@ -384,6 +386,7 @@ final class ClipboardHistory {
         if let index = next.firstIndex(where: { $0.items == entry.items }) {
             newest = next.remove(at: index)
         }
+        newest.copiedAt = Date()
         next.insert(newest, at: 0)
         var size = 0
         var recentCount = 0
@@ -398,7 +401,7 @@ final class ClipboardHistory {
             return true
         }
         let result = next.filter(\.pinned) + retained
-        if newest.isDurable, entries.filter(\.isDurable).map(\.id) != result.filter(\.isDurable).map(\.id) {
+        if newest.isDurable {
             do { try storeDurable(result) } catch { return }
         }
         entries = result
@@ -434,7 +437,8 @@ final class ClipboardHistory {
     func mergeImported(_ incoming: [ClipboardEntry]) throws -> Int {
         struct SourceKey: Hashable {
             let createdAt: String
-            let items: [[String: Data]]
+            var items: [[String: Data]]
+    var copiedAt: Date?
         }
         var next = entries
         var sources: [SourceKey: Int] = [:]

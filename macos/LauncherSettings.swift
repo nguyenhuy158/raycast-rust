@@ -10,12 +10,15 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private static let invalidHint = "Include Control, Option or Command, or press a function key."
     private static let inset: CGFloat = 22
     private static let spacing: CGFloat = 12
-    private static let size = NSSize(width: 490, height: 275)
+    private static let size = NSSize(width: 490, height: 360)
     private let history: ClipboardHistory
     private let clipboardRecording = NSButton(checkboxWithTitle: "Record clipboard history", target: nil, action: nil)
     private let clipboardStatus = NSTextField(labelWithString: "")
     private let exclusions = NSPopUpButton()
     private let removeExclusion = NSButton(title: "Remove", target: nil, action: nil)
+    private let sequence: ClipboardSequence
+    private let timeout = NSPopUpButton()
+    private let newline = NSButton(checkboxWithTitle: "Add a new line after pasting text", target: nil, action: nil)
     private let binding: GlobalShortcut
     private let didChange: () -> Void
     private let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -24,7 +27,8 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private let hint = NSTextField(wrappingLabelWithString: instructions)
     private var monitor: Any?
 
-    init(binding: GlobalShortcut, history: ClipboardHistory, didChange: @escaping () -> Void) {
+    init(binding: GlobalShortcut, history: ClipboardHistory, sequence: ClipboardSequence, didChange: @escaping () -> Void) {
+        self.sequence = sequence
         self.history = history
         self.binding = binding
         self.didChange = didChange
@@ -56,7 +60,18 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         let sourceHint = NSTextField(wrappingLabelWithString: "Checks the source app when supplied and the frontmost app at capture. Background copies can have no source.")
         sourceHint.textColor = .secondaryLabelColor
         sourceHint.preferredMaxLayoutWidth = Self.size.width - Self.inset * 2
-        let stack = NSStackView(views: [row, hint, recordingRow, excludedLabel, excludeRow, sourceHint])
+        for value in ClipboardSequence.Timeout.allCases {
+            timeout.addItem(withTitle: value.title)
+            timeout.lastItem?.tag = value.rawValue
+        }
+        timeout.selectItem(withTag: sequence.timeout.rawValue)
+        timeout.target = self
+        timeout.action = #selector(changeTimeout)
+        let timeoutRow = NSStackView(views: [NSTextField(labelWithString: "Paste sequence timeout"), timeout])
+        newline.state = sequence.appendNewline ? .on : .off
+        newline.target = self
+        newline.action = #selector(changeNewline)
+        let stack = NSStackView(views: [row, hint, recordingRow, excludedLabel, excludeRow, sourceHint, timeoutRow, newline])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = Self.spacing
@@ -73,6 +88,12 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         panel.center()
         display()
     }
+
+    @objc private func changeTimeout() {
+        if let value = ClipboardSequence.Timeout(rawValue: timeout.selectedTag()) { sequence.timeout = value }
+    }
+
+    @objc private func changeNewline() { sequence.appendNewline = newline.state == .on }
 
     func refreshClipboard() {
         clipboardRecording.state = history.active ? .on : .off
