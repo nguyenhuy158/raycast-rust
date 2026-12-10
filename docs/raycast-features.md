@@ -1,6 +1,6 @@
 # Raycast feature checklist for macOS
 
-Compared on 2026-12-10 against Raycast Rust 0.3.0. The reference for screen layout was the locally installed Raycast 1.104.39. The feature inventory uses the current [Raycast Manual](https://manual.raycast.com/), which also describes newer versions. Scope covers the desktop launcher, bundled tools, extensions and AI at the feature level. Individual Store extensions, iOS features, billing and enterprise administration are outside this inventory.
+Updated for Raycast Rust 0.11.0 on 2026-12-10. The reference for screen layout was the locally installed Raycast 1.104.39. The feature inventory uses the current [Raycast Manual](https://manual.raycast.com/), which also describes newer versions. Scope covers the desktop launcher, bundled tools, extensions and AI at the feature level. Individual Store extensions, iOS features, billing and enterprise administration are outside this inventory.
 
 ## Comparing a feature on macOS
 
@@ -8,7 +8,7 @@ Use the installed Raycast reference and the released Rust app with the same quer
 
 ## Early port priorities
 
-Clipboard History is in progress in v0.4.0. The floating Markdown note workflow is available in v0.5.0. Quicklinks in v0.7.0 includes five web searches and saved website or folder shortcuts with an optional application. Emoji Picker in v0.8.0 searches names and shortcodes. Direct insertion requires Accessibility permission. Calculator handles arithmetic and dated currency rates. The order follows [Umino’s daily Raycast workflows](https://note.com/taraco_mom/n/n025eea326427?hl=en).
+Clipboard History includes pins, grouped paste formats and on-device actions to copy text or QR values from images. Importing existing Raycast history is still open. The floating Markdown note workflow is available in v0.5.0. Quicklinks in v0.7.0 includes five web searches and saved website or folder shortcuts with an optional application. Emoji Picker in v0.8.0 searches names and shortcodes. Direct insertion requires Accessibility permission. Calculator handles arithmetic, dated currency rates and offline physical unit conversions. The order follows [Umino’s daily Raycast workflows](https://note.com/taraco_mom/n/n025eea326427?hl=en).
 
 | Priority | Feature | Acceptance scenario on macOS |
 | --- | --- | --- |
@@ -16,7 +16,7 @@ Clipboard History is in progress in v0.4.0. The floating Markdown note workflow 
 | 2 | Raycast Notes (floating Markdown verified) | Open a floating note over another app and enter Markdown headings and lists. |
 | 3 | Quicklinks (search templates and saved destinations) | Enter a search term for YouTube, Google, Maps, Amazon or Rakuten. Open a saved Canva project in a browser and an Obsidian vault folder in VS Code. |
 | 4 | Emoji Picker (search and copy verified) | Search by name or meaning and insert the chosen emoji into the active text field. |
-| 5 | Calculator (arithmetic, currency and copy) | Evaluate an expression and convert USD to JPY inside the launcher. Press Return to copy the result. |
+| 5 | Calculator (arithmetic, currency, physical units and copy) | Evaluate an expression, convert USD to JPY and enter `10ft in m` inside the launcher. Press Return to copy the result. |
 | 6 | Snippets (plain text and dates) | Expand a keyword into saved text or today’s date. For example, typing `td` on January 21, 2026 inserts `20260121_`. |
 
 ## Core Features
