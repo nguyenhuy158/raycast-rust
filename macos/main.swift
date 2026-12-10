@@ -23,11 +23,13 @@ private class LauncherPanel: NSPanel {
 private enum SearchResult {
     case application(UInt64)
     case clipboardCommand
+    case notesCommand
     case clip(ClipboardEntry)
 }
 
 private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
     private let catalog = Catalog()
+    private lazy var note = FloatingNote()
     private var matches: [SearchResult] = []
     private static let clipboardTitle = "Clipboard History"
     private static let captureKey = "clipboardCaptureEnabled"
@@ -167,6 +169,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { note.save() ? .terminateNow : .terminateCancel }
+
     func applicationWillTerminate(_ notification: Notification) {
         if let hotKey { UnregisterEventHotKey(hotKey) }
         if let handler { RemoveEventHandler(handler) }
@@ -205,6 +209,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             matches = history.entries.filter { query.isEmpty || $0.label.localizedCaseInsensitiveContains(query) }.map(SearchResult.clip)
         } else {
             matches = catalog.search(query: query).map(SearchResult.application)
+            if query.isEmpty { matches.append(.notesCommand) }
+            else if FloatingNote.title.localizedCaseInsensitiveContains(query) { matches.insert(.notesCommand, at: 0) }
             if query.isEmpty { matches.append(.clipboardCommand) }
             else if Self.clipboardTitle.localizedCaseInsensitiveContains(query) { matches.insert(.clipboardCommand, at: 0) }
         }
@@ -232,7 +238,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private func updatePrimaryAction() {
         switch selectedResult {
         case .application: openButton.title = "Open Application  ↵"
-        case .clipboardCommand: openButton.title = "Open Command  ↵"
+        case .notesCommand, .clipboardCommand: openButton.title = "Open Command  ↵"
         case .clip: openButton.title = "Paste Entry  ↵"
         case nil: openButton.title = browsingHistory && !history.active ? "Start Recording" : "Open"
         }
@@ -289,7 +295,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
             items.append((history.active ? "Pause Recording" : "Start Recording", #selector(toggleCapture)))
             choices = items
-        } else if case .clipboardCommand = selectedResult {
+        } else if application(at: table.selectedRow) == nil {
             choices = [("Open Command", #selector(openSelection))]
         } else {
             choices = [("Open Application", #selector(openSelection)), ("Show in Finder", #selector(revealSelection))]
@@ -326,6 +332,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     @objc private func openSelection() {
+        if case .notesCommand = selectedResult { panel.orderOut(nil); note.show(); return }
         if case .clipboardCommand = selectedResult {
             browsingHistory = true
             field.stringValue = ""
@@ -370,6 +377,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             title = app.name
             type = "Application"
             icon = NSWorkspace.shared.icon(forFile: app.path)
+        case .notesCommand:
+            title = FloatingNote.title
+            type = "Command"
+            icon = NSImage(systemSymbolName: "note.text", accessibilityDescription: nil)
         case .clipboardCommand:
             title = Self.clipboardTitle
             type = "Command"
