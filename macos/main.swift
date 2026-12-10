@@ -21,6 +21,7 @@ private class LauncherPanel: NSPanel {
 }
 
 private enum SearchResult {
+    case calculation(CalculatorAnswer)
     case queryHeading(String)
     case queryAction(QueryAction)
     case application(UInt64)
@@ -41,6 +42,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             return try PropertyListDecoder().decode([Quicklink].self, from: data)
         }
     }
+    private let currency = CurrencyCalculator()
     private let catalog = Catalog()
     private lazy var note = FloatingNote()
     private var matches: [SearchResult] = []
@@ -234,6 +236,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private func refresh() {
         let query = field.stringValue
+        var calculatorStatus: String?
         clipboardTypes.isHidden = !browsingHistory
         if browsingEmoji {
             matches = searchEmoji(query: query).map(SearchResult.emoji)
@@ -257,6 +260,17 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             else if FloatingNote.title.localizedCaseInsensitiveContains(query) { matches.insert(.notesCommand, at: 0) }
             if query.isEmpty { matches.append(.clipboardCommand) }
             else if Self.clipboardTitle.localizedCaseInsensitiveContains(query) { matches.insert(.clipboardCommand, at: 0) }
+            if let conversion = parseCurrency(input: query) {
+                let evaluated = currency.evaluate(conversion) { [weak self] in
+                    guard let self, self.panel.isVisible, !self.browsingHistory, !self.browsingEmoji,
+                          parseCurrency(input: self.field.stringValue) != nil else { return }
+                    self.refresh()
+                }
+                if let answer = evaluated.answer { matches.insert(.calculation(answer), at: 0) }
+                calculatorStatus = evaluated.status
+            } else if let answer = CalculatorAnswer.arithmetic(query) {
+                matches.insert(.calculation(answer), at: 0)
+            }
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 matches.append(.queryHeading("Use “" + query + "” with…"))
                 matches.append(contentsOf: QueryAction.allCases.map(SearchResult.queryAction))
@@ -267,6 +281,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         section.stringValue = browsingHistory ? Self.clipboardTitle : "Results"
         footer.stringValue = browsingHistory ? (history.active ? "Recording · esc to return" : "Recording paused") : shortcutHint ?? ""
         if matches.isEmpty && !browsingHistory { footer.stringValue = "No matching applications or commands" }
+        if case .calculation = matches.first { section.stringValue = CalculatorAnswer.title }
+        if let calculatorStatus { footer.stringValue = calculatorStatus }
         if browsingEmoji {
             section.stringValue = Self.emojiTitle
             footer.stringValue = matches.isEmpty ? "No matching emoji" : (canInsert ? "Return to insert · Esc to go back" : "Copy, then paste in your destination app")
@@ -289,6 +305,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private func updatePrimaryAction() {
         switch selectedResult {
+        case .calculation: openButton.title = CalculatorAnswer.copyTitle + "  ↵"
         case .queryHeading: openButton.title = ""
         case .queryAction(let action): openButton.title = action.rawValue + "  ↵"
         case .emoji: openButton.title = canInsert ? "Insert Emoji  ↵" : "Copy Emoji  ↵"
@@ -378,6 +395,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
             items.append((history.active ? "Pause Recording" : "Start Recording", #selector(toggleCapture)))
             choices = items
+        } else if case .calculation = selectedResult {
+            choices = [(CalculatorAnswer.copyTitle, #selector(openSelection))]
         } else if case let .queryAction(action) = selectedResult {
             choices = [(action.rawValue, #selector(openSelection))]
         } else if browsingEmoji {
@@ -439,6 +458,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     @objc private func openSelection() {
+        if case let .calculation(result) = selectedResult {
+            if result.copy() { dismiss() }
+            else { footer.stringValue = "Could not copy answer" }
+            return
+        }
         if case let .queryAction(action) = selectedResult {
             if action.open(query: field.stringValue) { dismiss() }
             else { footer.stringValue = "Could not open " + action.rawValue }
@@ -547,6 +571,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         } catch { footer.stringValue = error.localizedDescription }
     }
 
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        if matches.indices.contains(row), case .calculation = matches[row] { return CalculatorAnswer.rowHeight }
+        return Layout.row
+    }
+
     func numberOfRows(in tableView: NSTableView) -> Int { matches.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -555,6 +584,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         let type: String
         let icon: NSImage?
         switch matches[row] {
+        case let .calculation(result): return result.card
         case let .queryHeading(text):
             let label = NSTextField(labelWithString: text)
             label.font = section.font

@@ -1,3 +1,4 @@
+mod calculator;
 mod catalog;
 
 use std::sync::Arc;
