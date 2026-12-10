@@ -33,7 +33,7 @@ The 13 features below follow the [Raycast homepage footer](https://www.raycast.c
 - [ ] [Quicklinks](https://www.raycast.com/core-features/quicklinks)
 - [ ] [Calculator](https://www.raycast.com/core-features/calculator) — root search evaluates arithmetic, dated currency rates and scalar unit conversions such as `10ft in m` and `32°F to °C`. Physical units work offline. Calendar, time-zone and compound expression coverage remains open.
 - [ ] [Calendar](https://www.raycast.com/core-features/calendar) — My Schedule reads current and upcoming events for seven days after explicit Calendar authorization. Search titles, open an event in Calendar or join supported Google Meet, Zoom, Teams and Webex HTTPS links. Creating events, invitations, calendar selection, root reminders, auto-join and menu bar agenda remain open.
-- [ ] [System](https://www.raycast.com/core-features/system)
+- [ ] [System Commands](https://manual.raycast.com/system-commands) — Toggle Mute, Turn Volume Up/Down, five preset output levels and Toggle System Appearance run from root search. Output controls depend on the active audio device. Appearance uses System Events and macOS Automation permission. Custom volume, device selection, per-app audio, media, power/session, connectivity, storage, notifications and other display controls remain open.
 - [ ] [Emoji Picker](https://www.raycast.com/core-features/emoji-picker)
 - [ ] [Raycast MCP](https://manual.raycast.com/ai/model-context-protocol#raycast-mcp-server)
 

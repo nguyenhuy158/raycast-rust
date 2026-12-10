@@ -20,6 +20,8 @@
 	<string>My Schedule reads upcoming calendar events so you can open events and join meetings.</string>
 	<key>NSCalendarsUsageDescription</key>
 	<string>My Schedule reads upcoming calendar events so you can open events and join meetings.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Toggle System Appearance uses System Events to switch between light and dark mode.</string>
 	<key>LSUIElement</key>
 	<true/>
 </dict>
