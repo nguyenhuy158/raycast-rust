@@ -71,6 +71,9 @@ struct CalculatorAnswer {
     }
 
     static func arithmetic(_ query: String) -> Self? {
+        if let value = calculatePercentage(input: query) {
+            return Self(expression: query, answer: value.answer, operation: value.operation, detail: Self.title)
+        }
         guard let answer = calculate(input: query) else { return nil }
         let formatter = NumberFormatter()
         formatter.numberStyle = .spellOut

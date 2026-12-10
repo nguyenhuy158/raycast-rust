@@ -41,6 +41,9 @@ let result = calculator.evaluate(query) {}.answer!
 precondition(result.answer == "15000 JPY" && result.detail.contains("2025-03-01"))
 let board = NSPasteboard.withUniqueName()
 defer { board.releaseGlobally() }
+let bill = CalculatorAnswer.arithmetic("25% off $60 split 3")!
+precondition(bill.copy(to: board) && board.string(forType: .string) == "$15.00")
+precondition(bill.operation == "Discount per person")
 precondition(CalculatorAnswer.arithmetic("24*7")!.copy(to: board))
 precondition(board.string(forType: .string) == "168")
 precondition(CalculatorAnswer.units("10ft in m", locale: Locale(identifier: "en_US"))!.copy(to: board))
