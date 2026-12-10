@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import Quartz
 
 private enum Layout {
     static let size = NSSize(width: 750, height: 474)
@@ -12,6 +13,10 @@ private enum Layout {
 }
 
 private class LauncherPanel: NSPanel {
+    let filePreview = FilePreview()
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { !filePreview.urls.isEmpty }
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) { filePreview.begin(panel) }
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) { filePreview.end(panel) }
     var handleKey: ((Int) -> Bool)?
     override var canBecomeKey: Bool { true }
     override func sendEvent(_ event: NSEvent) {
@@ -249,6 +254,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     private func show() {
+        panel.filePreview.close(returnToSearch: false)
         if let front = NSWorkspace.shared.frontmostApplication, front != .current { pasteTarget = front }
         snippetEditor?.removeFromSuperview()
         snippetEditor = nil
@@ -269,6 +275,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     private func dismiss() {
+        panel.filePreview.close(returnToSearch: false)
         browsingSchedule = false
         schedule.clear()
         closeActions()
@@ -281,6 +288,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     func controlTextDidChange(_ notification: Notification) { refresh() }
 
     private func refresh() {
+        panel.filePreview.close(returnToSearch: false)
         closeActions()
         let query = field.stringValue
         if browsingSchedule {
@@ -530,6 +538,13 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
             return false
         }
+        if browsingFiles, case .file = selectedResult {
+            let modifiers = NSApp.currentEvent?.modifierFlags ?? []
+            if FilePreview.opens(key: key, modifiers: modifiers, listFocused: panel.firstResponder === table) {
+                quickLookFile()
+                return true
+            }
+        }
         if key == kVK_ANSI_F, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .shift],
            selectedResult.flatMap(favoriteID) != nil {
             toggleFavorite()
@@ -638,7 +653,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         } else if noteSearchID != nil {
             choices = [("Open Note", #selector(openSelection))]
         } else if browsingFiles {
-            choices = [("Open", #selector(openSelection)), (FileViewer.revealTitle(), #selector(revealFile))]
+            choices = [("Open", #selector(openSelection)), (FilePreview.title, #selector(quickLookFile)), (FileViewer.revealTitle(), #selector(revealFile))]
         } else if browsingSnippets || selectedSnippet != nil {
             var items: [(String, Selector)] = []
             if case .snippet = selectedResult {
@@ -695,6 +710,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             item.keyEquivalentModifierMask = [.command, .shift]
             item.target = self
         }
+        if browsingFiles { menu.items.first { $0.action == #selector(quickLookFile) }?.keyEquivalent = "y" }
         if browsingSchedule { menu.items.first { $0.action == #selector(joinSelectedEvent) }?.keyEquivalent = "\r" }
         if browsingHistory {
             let keys: [Selector: String] = [#selector(copyEntry): "\r", #selector(renameEntry): "e", #selector(pinEntry): ".", #selector(deleteEntry): "x"]
@@ -773,6 +789,24 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     @objc private func copyEntry() {
         guard let entry = selectedClip else { return }
         footer.stringValue = history.restore(entry) ? "Copied" : "Copy failed"
+    }
+
+    @objc private func quickLookFile() {
+        if !panel.filePreview.urls.isEmpty {
+            panel.filePreview.close(returnToSearch: true)
+            return
+        }
+        guard case let .file(file) = selectedResult else { return }
+        let urls = matches.compactMap { result -> URL? in if case let .file(item) = result { return item.url }; return nil }
+        panel.filePreview.show(urls: urls, selected: file.url) { [weak self] selected in
+            guard let self, self.browsingFiles, self.panel.isVisible, NSApp.isActive else { return }
+            if let selected, let row = self.matches.firstIndex(where: { result in
+                if case let .file(item) = result { return item.url == selected }
+                return false
+            }) { self.select(row) }
+            self.panel.makeKeyAndOrderFront(nil)
+            self.panel.makeFirstResponder(self.field)
+        }
     }
 
     @objc private func revealFile() {
