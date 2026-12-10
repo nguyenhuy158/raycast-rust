@@ -918,7 +918,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             items.append((SequenceCommand.paste.rawValue, #selector(pasteSequentially)))
             items.append((SequenceCommand.reset.rawValue, #selector(resetSequence)))
             items.append((history.active ? "Pause Recording" : "Start Recording", #selector(toggleCapture)))
-            if !importingClipboard { items.append(("Import Raycast Clipboard History…", #selector(importClipboard))) }
+            if !importingClipboard {
+                items.append(("Import Raycast Clipboard History…", #selector(importClipboard)))
+                items.append((RaycastV1Clipboard.actionTitle, #selector(importV1Clipboard)))
+            }
             choices = items
         } else if case let .systemCommand(command) = selectedResult {
             choices = [(command.rawValue, #selector(openSelection))]
@@ -996,6 +999,68 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         guard let app = application(at: table.selectedRow) else { return }
         dismiss()
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: app.path)])
+    }
+
+    @objc private func importV1Clipboard() {
+        guard !importingClipboard else { return }
+        let alert = NSAlert()
+        alert.messageText = "Preview Raycast v1 clipboard text?"
+        alert.informativeText = "Raycast Rust will open the English Clipboard History view in Raycast v1 and select entries to verify their text and pins. Keep Raycast in front while it scans. Press Escape to cancel. Your system clipboard stays untouched."
+        alert.addButton(withTitle: "Preview")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: panel) { [weak self] response in
+            guard let self, response == .alertFirstButtonReturn else { return }
+            self.scanV1Clipboard()
+        }
+    }
+
+    private func scanV1Clipboard(resuming prior: V1ClipboardPreview? = nil) {
+        importingClipboard = true
+        panel.orderOut(nil)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try RaycastV1Clipboard().scan(resuming: prior) }
+            DispatchQueue.main.async {
+                self.importingClipboard = false
+                NSApp.activate(ignoringOtherApps: true)
+                self.panel.makeKeyAndOrderFront(nil)
+                switch result {
+                case let .success(batch): self.previewV1Clipboard(batch)
+                case let .failure(error):
+                    self.footer.stringValue = error.localizedDescription
+                    if let prior {
+                        var verified = prior
+                        verified.cursor = nil
+                        self.previewV1Clipboard(verified)
+                    }
+                }
+            }
+        }
+    }
+
+    private func previewV1Clipboard(_ batch: V1ClipboardPreview) {
+        let alert = NSAlert()
+        alert.messageText = "Import verified Raycast v1 text?"
+        let count = batch.uniqueCount
+        alert.informativeText = """
+        Verified text entries: \(batch.items.count), including \(batch.items.filter(\.pinned).count) pinned. Identical texts combined: \(batch.items.count - count).
+        Non-text entries skipped: \(batch.unsupported). Unverified entries skipped: \(batch.unverified).\(batch.limited ? " Scan limit reached." : "")
+        Imports plain text and pins. Original formatting, groups and copy dates are unavailable. A private backup is saved before existing history changes.
+        """
+        if batch.cursor != nil { alert.addButton(withTitle: "Continue Scan") }
+        if count > 0 { alert.addButton(withTitle: "Import") }
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: panel) { [weak self] response in
+            guard let self else { return }
+            if batch.cursor != nil, response == .alertFirstButtonReturn { self.scanV1Clipboard(resuming: batch); return }
+            let importResponse = batch.cursor == nil ? NSApplication.ModalResponse.alertFirstButtonReturn : .alertSecondButtonReturn
+            guard count > 0, response == importResponse else { return }
+            do {
+                let directory = self.history.archive.deletingLastPathComponent().appendingPathComponent("Clipboard Migration Backups", isDirectory: true)
+                let added = try batch.apply(to: self.history, backupDirectory: directory)
+                self.refresh()
+                self.footer.stringValue = "Imported \(added) new entries"
+            } catch { self.footer.stringValue = error.localizedDescription }
+        }
     }
 
     @objc private func importClipboard() {
