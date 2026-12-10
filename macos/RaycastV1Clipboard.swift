@@ -6,6 +6,13 @@ struct V1ClipboardPreview {
         let text: String
         let pinned: Bool
     }
+    struct Cursor {
+        let next: Int
+        let label: [String]
+        let pinnedGroup: Bool?
+        let version: Int
+    }
+    var cursor: Cursor?
     var items: [Item] = []
     var unsupported = 0
     var unverified = 0
@@ -23,7 +30,13 @@ struct V1ClipboardPreview {
 
     func apply(to history: ClipboardHistory, backupDirectory: URL) throws -> Int {
         guard !items.isEmpty else { return 0 }
-        let existing = Dictionary(grouping: history.entries, by: \.items)
+        let plainType = NSPasteboard.PasteboardType.string.rawValue
+        var existing: [Data: [ClipboardEntry]] = [:]
+        for entry in history.entries where entry.items.count == 1 {
+            if let item = entry.items.first, item.count == 1, let text = item[plainType] {
+                existing[text, default: []].append(entry)
+            }
+        }
         let unknownDate = ""
         var inputs = [Data: Item]()
         for item in items {
@@ -35,8 +48,7 @@ struct V1ClipboardPreview {
         for source in items {
             let bytes = Data(source.text.utf8)
             guard emitted.insert(bytes).inserted, let item = inputs[bytes] else { continue }
-            let data = [[NSPasteboard.PasteboardType.string.rawValue: bytes]]
-            let matches = existing[data] ?? []
+            let matches = existing[bytes] ?? []
             let prior = matches.first { $0.importedCreatedAt == unknownDate } ?? (matches.count == 1 ? matches.first : nil)
             if let prior, prior.importedCreatedAt != nil, !item.pinned || prior.importedPinned == true { continue }
             entries.append(try ClipboardEntry(importedTexts: [item.text], pinned: item.pinned, createdAt: prior?.importedCreatedAt ?? unknownDate))
@@ -84,7 +96,7 @@ final class RaycastV1Clipboard {
     private static let openTimeout = 4.0
     private static let settleInterval = 0.04
     private static let scanTimeout = 120.0
-    private static let rowLimit = 5000
+    private static let rowLimit = 50000
     private static let byteLimit = 64 * 1024 * 1024
     private static let treeDepth = 12
     private static let escapeKey: CGKeyCode = 53
@@ -161,7 +173,7 @@ final class RaycastV1Clipboard {
         }
     }
 
-    func scan() throws -> V1ClipboardPreview {
+    func scan(resuming previous: V1ClipboardPreview? = nil) throws -> V1ClipboardPreview {
         let wasClosed = children(root, Key.windows).isEmpty
         if wasClosed {
             guard NSWorkspace.shared.open(Self.route) else { throw Failure.unavailable }
@@ -180,7 +192,7 @@ final class RaycastV1Clipboard {
         let originalRows = children(list, Key.rows)
         guard let originalIndex = originalRows.firstIndex(where: { CFEqual($0, original) }) else { throw Failure.unsupported }
         let originalLabel = labels(originalRows[originalIndex])
-        let result = Result { try collect(window, list: list, info: info) }
+        let result = Result { try collect(window, list: list, info: info, previous: previous) }
         if children(root, Key.windows).contains(where: { CFEqual($0, window) }) {
             let after = children(list, Key.rows)
             guard let row = after.first(where: { CFEqual($0, original) }) ?? (after.indices.contains(originalIndex) && labels(after[originalIndex]) == originalLabel ? after[originalIndex] : nil),
@@ -189,14 +201,44 @@ final class RaycastV1Clipboard {
         return try result.get()
     }
 
-    private func collect(_ window: AXUIElement, list: AXUIElement, info: AXUIElement) throws -> V1ClipboardPreview {
+    private func seek(_ cursor: V1ClipboardPreview.Cursor, in list: AXUIElement) throws {
+        var rows = children(list, Key.rows)
+        while rows.count < cursor.next {
+            guard NSPasteboard.general.changeCount == cursor.version, NSWorkspace.shared.frontmostApplication == app,
+                  let tail = rows.dropLast().last else { throw Failure.changed }
+            _ = select(tail, in: list)
+            if let loading = rows.last { _ = children(loading) }
+            let count = rows.count
+            let deadline = Date().addingTimeInterval(Self.openTimeout)
+            repeat {
+                Thread.sleep(forTimeInterval: Self.settleInterval)
+                rows = children(list, Key.rows)
+            } while rows.count == count && Date() < deadline
+            guard rows.count > count else { throw Failure.changed }
+        }
+        guard cursor.next > 0, cursor.next <= rows.count else { throw Failure.changed }
+        let anchor = rows[cursor.next - 1]
+        _ = select(anchor, in: list)
+        Thread.sleep(forTimeInterval: Self.settleInterval)
+        guard labels(anchor) == cursor.label else { throw Failure.changed }
+    }
+
+    private func collect(_ window: AXUIElement, list: AXUIElement, info: AXUIElement, previous: V1ClipboardPreview?) throws -> V1ClipboardPreview {
         let version = NSPasteboard.general.changeCount
+        let cursor = previous?.cursor
+        if let cursor {
+            guard cursor.version == version else { throw Failure.changed }
+            try seek(cursor, in: list)
+        }
         let deadline = Date().addingTimeInterval(Self.scanTimeout)
-        var preview = V1ClipboardPreview()
-        var pinned: Bool?
-        var start = 0
-        var bytes = 0
-        var anchorLabels = [String]()
+        var preview = previous ?? V1ClipboardPreview()
+        preview.cursor = nil
+        preview.limited = false
+        var pinned = cursor?.pinnedGroup
+        var start = cursor?.next ?? 0
+        var bytes = preview.items.reduce(0) { $0 + $1.text.utf8.count }
+        var anchorLabels = cursor?.label ?? []
+        var next = start
         while true {
             let rows = children(list, Key.rows)
             if start > 0 {
@@ -212,7 +254,12 @@ final class RaycastV1Clipboard {
             if start == rows.count { return preview }
             for index in start..<rows.count {
                 guard NSPasteboard.general.changeCount == version, NSWorkspace.shared.frontmostApplication == app else { throw Failure.changed }
-                guard index < Self.rowLimit, Date() < deadline, bytes < Self.byteLimit else { preview.limited = true; return preview }
+                guard index < Self.rowLimit, bytes < Self.byteLimit else { preview.limited = true; return preview }
+                if Date() >= deadline, next > start || next > (cursor?.next ?? 0) {
+                    preview.limited = true
+                    preview.cursor = .init(next: next, label: anchorLabels, pinnedGroup: pinned, version: version)
+                    return preview
+                }
                 var row = rows[index]
                 var parts = children(row).flatMap { children($0) }
                 if !parts.contains(where: { role($0) == Self.staticTextRole }) {
@@ -224,6 +271,7 @@ final class RaycastV1Clipboard {
                 let names = parts.filter { role($0) == Self.staticTextRole }.compactMap { attribute($0, Key.value) as? String }
                 if !names.isEmpty {
                     lastLoaded = index
+                    next = index + 1
                     anchorLabels = names
                 }
                 if parts.count == 1, names.count == 1 { pinned = names[0] == Self.pinnedLabel; continue }

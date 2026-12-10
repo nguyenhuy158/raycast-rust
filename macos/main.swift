@@ -1010,17 +1010,27 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: panel) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
-            self.importingClipboard = true
-            self.panel.orderOut(nil)
-            DispatchQueue.global(qos: .userInitiated).async {
-                let result = Result { try RaycastV1Clipboard().scan() }
-                DispatchQueue.main.async {
-                    self.importingClipboard = false
-                    NSApp.activate(ignoringOtherApps: true)
-                    self.panel.makeKeyAndOrderFront(nil)
-                    switch result {
-                    case let .success(batch): self.previewV1Clipboard(batch)
-                    case let .failure(error): self.footer.stringValue = error.localizedDescription
+            self.scanV1Clipboard()
+        }
+    }
+
+    private func scanV1Clipboard(resuming prior: V1ClipboardPreview? = nil) {
+        importingClipboard = true
+        panel.orderOut(nil)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try RaycastV1Clipboard().scan(resuming: prior) }
+            DispatchQueue.main.async {
+                self.importingClipboard = false
+                NSApp.activate(ignoringOtherApps: true)
+                self.panel.makeKeyAndOrderFront(nil)
+                switch result {
+                case let .success(batch): self.previewV1Clipboard(batch)
+                case let .failure(error):
+                    self.footer.stringValue = error.localizedDescription
+                    if let prior {
+                        var verified = prior
+                        verified.cursor = nil
+                        self.previewV1Clipboard(verified)
                     }
                 }
             }
@@ -1036,10 +1046,14 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         Non-text entries skipped: \(batch.unsupported). Unverified entries skipped: \(batch.unverified).\(batch.limited ? " Scan limit reached." : "")
         Imports plain text and pins. Original formatting, groups and copy dates are unavailable. A private backup is saved before existing history changes.
         """
+        if batch.cursor != nil { alert.addButton(withTitle: "Continue Scan") }
         if count > 0 { alert.addButton(withTitle: "Import") }
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: panel) { [weak self] response in
-            guard let self, count > 0, response == .alertFirstButtonReturn else { return }
+            guard let self else { return }
+            if batch.cursor != nil, response == .alertFirstButtonReturn { self.scanV1Clipboard(resuming: batch); return }
+            let importResponse = batch.cursor == nil ? NSApplication.ModalResponse.alertFirstButtonReturn : .alertSecondButtonReturn
+            guard count > 0, response == importResponse else { return }
             do {
                 let directory = self.history.archive.deletingLastPathComponent().appendingPathComponent("Clipboard Migration Backups", isDirectory: true)
                 let added = try batch.apply(to: self.history, backupDirectory: directory)
