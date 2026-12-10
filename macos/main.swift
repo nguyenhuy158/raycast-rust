@@ -161,7 +161,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             if let id, let index = self.matches.firstIndex(where: { if case let .clip(entry) = $0 { return entry.id == id }; return false }) { self.select(index) }
         }
         if history.recordingEnabled { history.start() }
-        if UserDefaults.standard.bool(forKey: SnippetLibrary.expansionKey) { _ = snippetExpansion.start() }
+        if UserDefaults.standard.bool(forKey: SnippetLibrary.expansionKey), !snippetExpansion.start() {
+            UserDefaults.standard.set(false, forKey: SnippetLibrary.expansionKey)
+        }
         schedule.changed = { [weak self] in if let self, self.browsingSchedule { self.refresh() } }
         configureContent()
         panel.center()
@@ -872,7 +874,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             if browsingSnippets {
                 items.append((Snippet.importTitle, #selector(importSnippets)))
                 items.append((Snippet.createTitle, #selector(createSnippet)))
-                items.append((UserDefaults.standard.bool(forKey: SnippetLibrary.expansionKey) ? "Disable Keyword Expansion" : "Enable Keyword Expansion", #selector(toggleSnippetExpansion)))
+                items.append((snippetExpansion.active ? "Disable Keyword Expansion" : "Enable Keyword Expansion", #selector(toggleSnippetExpansion)))
             }
             choices = items
         } else if browsingHistory {
@@ -1495,9 +1497,25 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     @objc private func toggleSnippetExpansion() {
-        if UserDefaults.standard.bool(forKey: SnippetLibrary.expansionKey) { snippetExpansion.stop() }
+        if snippetExpansion.active { snippetExpansion.stop() }
         else if !snippetExpansion.start() {
-            footer.stringValue = "Allow Accessibility in System Settings, then enable expansion again."
+            UserDefaults.standard.set(false, forKey: SnippetLibrary.expansionKey)
+            guard !AXIsProcessTrusted() else {
+                footer.stringValue = "Could not start keyword expansion. Try enabling it again."
+                return
+            }
+            let alert = NSAlert()
+            alert.messageText = "Allow keyword expansion"
+            alert.informativeText = "In System Settings, turn on Raycast Rust under Privacy & Security → Accessibility. Then choose Enable Keyword Expansion again."
+            alert.addButton(withTitle: "Open Accessibility Settings")
+            alert.addButton(withTitle: "Cancel")
+            footer.stringValue = "Keyword expansion is off"
+            alert.beginSheetModal(for: panel) { [weak self] response in
+                guard let self, response == .alertFirstButtonReturn else { return }
+                if !NSWorkspace.shared.open(SnippetExpansion.accessibilitySettings) {
+                    self.footer.stringValue = "Open System Settings → Privacy & Security → Accessibility."
+                }
+            }
             return
         }
         UserDefaults.standard.set(snippetExpansion.active, forKey: SnippetLibrary.expansionKey)
