@@ -55,8 +55,10 @@ final class GlobalShortcut {
     static let preference = "launcherShortcut"
     static let collision = "This shortcut is already in use. Choose another."
     static let unavailable = "Shortcut unavailable. Reopen the app from Finder and choose another in Settings."
-    private static let signature = OSType(kEventClassApplication)
-    private let defaults: UserDefaults
+    private static let commandSignature: OSType = 0x434D444B
+    private static var nextCommandID: UInt32 = 0
+    private let signature: OSType
+    private let defaults: UserDefaults?
     private let pressed: () -> Void
     private var handler: EventHandlerRef?
     private var registered: EventHotKeyRef?
@@ -65,9 +67,17 @@ final class GlobalShortcut {
 
     init(defaults: UserDefaults = .standard, pressed: @escaping () -> Void) {
         self.defaults = defaults
+        self.signature = OSType(kEventClassApplication)
         self.pressed = pressed
         let saved = defaults.data(forKey: Self.preference).flatMap { try? JSONDecoder().decode(LauncherShortcut.self, from: $0) }
         if let saved, saved.valid { shortcut = saved } else { shortcut = .standard }
+    }
+
+    init(command: LauncherShortcut, pressed: @escaping () -> Void) {
+        defaults = nil
+        signature = Self.commandSignature
+        shortcut = command
+        self.pressed = pressed
     }
 
     func start() -> String? {
@@ -79,7 +89,7 @@ final class GlobalShortcut {
                 var id = EventHotKeyID()
                 let read = GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
                                              nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
-                guard read == noErr, id.signature == GlobalShortcut.signature, id.id == owner.identifier else {
+                guard read == noErr, id.signature == owner.signature, id.id == owner.identifier else {
                     return OSStatus(eventNotHandledErr)
                 }
                 owner.pressed()
@@ -95,7 +105,8 @@ final class GlobalShortcut {
         if registered != nil && candidate.key == shortcut.key && candidate.modifiers == shortcut.modifiers { return nil }
         guard !candidate.reservedBySystem else { return Self.collision }
         var next: EventHotKeyRef?
-        let id = EventHotKeyID(signature: Self.signature, id: identifier &+ 1)
+        if signature == Self.commandSignature { Self.nextCommandID &+= 1 }
+        let id = EventHotKeyID(signature: signature, id: signature == Self.commandSignature ? Self.nextCommandID : identifier &+ 1)
         let status = RegisterEventHotKey(candidate.key, candidate.modifiers, id, GetApplicationEventTarget(),
                                          UInt32(kEventHotKeyExclusive), &next)
         guard status == noErr, let next else { return status == OSStatus(eventHotKeyExistsErr) ? Self.collision : Self.unavailable }
@@ -106,7 +117,7 @@ final class GlobalShortcut {
         registered = next
         identifier = id.id
         shortcut = candidate
-        defaults.set(saved, forKey: Self.preference)
+        defaults?.set(saved, forKey: Self.preference)
         return nil
     }
 

@@ -10,7 +10,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private static let invalidHint = "Include Control, Option or Command, or press a function key."
     private static let inset: CGFloat = 22
     private static let spacing: CGFloat = 12
-    private static let size = NSSize(width: 490, height: 360)
+    private static let size = NSSize(width: 490, height: 412)
     private let history: ClipboardHistory
     private let clipboardRecording = NSButton(checkboxWithTitle: "Record clipboard history", target: nil, action: nil)
     private let clipboardStatus = NSTextField(labelWithString: "")
@@ -19,6 +19,9 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private let sequence: ClipboardSequence
     private let timeout = NSPopUpButton()
     private let newline = NSButton(checkboxWithTitle: "Add a new line after pasting text", target: nil, action: nil)
+    private let commandKeys: CommandHotkeys
+    private let assigned = NSPopUpButton()
+    private let edit = NSButton(title: "Edit…", target: nil, action: nil)
     private let binding: GlobalShortcut
     private let didChange: () -> Void
     private let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -27,7 +30,8 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private let hint = NSTextField(wrappingLabelWithString: instructions)
     private var monitor: Any?
 
-    init(binding: GlobalShortcut, history: ClipboardHistory, sequence: ClipboardSequence, didChange: @escaping () -> Void) {
+    init(binding: GlobalShortcut, commandKeys: CommandHotkeys, history: ClipboardHistory, sequence: ClipboardSequence, didChange: @escaping () -> Void) {
+        self.commandKeys = commandKeys
         self.sequence = sequence
         self.history = history
         self.binding = binding
@@ -71,7 +75,11 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         newline.state = sequence.appendNewline ? .on : .off
         newline.target = self
         newline.action = #selector(changeNewline)
-        let stack = NSStackView(views: [row, hint, recordingRow, excludedLabel, excludeRow, sourceHint, timeoutRow, newline])
+        assigned.setAccessibilityLabel("Assigned command hotkeys")
+        edit.target = self
+        edit.action = #selector(editCommand)
+        let commandRow = NSStackView(views: [NSTextField(labelWithString: "Command Hotkeys"), assigned, edit])
+        let stack = NSStackView(views: [row, hint, commandRow, recordingRow, excludedLabel, excludeRow, sourceHint, timeoutRow, newline])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = Self.spacing
@@ -137,7 +145,27 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         refreshClipboard()
     }
 
+    private func refreshCommands() {
+        let selection = assigned.selectedItem?.representedObject as? CommandHotkey
+        assigned.removeAllItems()
+        for model in commandKeys.bindings.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) {
+            let hint = commandKeys.unavailable.contains(model.id) ? " (in use)" : ""
+            assigned.addItem(withTitle: model.name + "  " + model.shortcut.title + hint)
+            assigned.lastItem?.representedObject = model
+            if selection?.id == model.id { assigned.select(assigned.lastItem) }
+        }
+        edit.isEnabled = assigned.numberOfItems > 0
+        assigned.isEnabled = edit.isEnabled
+        if !edit.isEnabled { assigned.addItem(withTitle: "Assign in command Actions") }
+    }
+
+    @objc private func editCommand() {
+        guard let model = assigned.selectedItem?.representedObject as? CommandHotkey else { return }
+        commandKeys.record(id: model.id, name: model.name, in: panel) { [weak self] in self?.refreshCommands() }
+    }
+
     func show() {
+        refreshCommands()
         refreshClipboard()
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
@@ -160,6 +188,12 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
             return nil
         }
         display(Self.recordingHint)
+    }
+
+    func recordRegistered(_ value: LauncherShortcut) -> Bool {
+        guard monitor != nil, panel.isKeyWindow else { return false }
+        assign(value)
+        return true
     }
 
     @discardableResult
