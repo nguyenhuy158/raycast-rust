@@ -141,6 +141,7 @@ final class SnippetLibrary {
 }
 
 final class SnippetExpansion {
+    static let accessibilitySettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
     private let library: SnippetLibrary
     private var monitor: Any?
     private let selectedRange = kAXSelectedTextRangeAttribute as CFString
