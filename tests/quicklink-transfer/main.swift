@@ -1,0 +1,43 @@
+import Foundation
+
+let source = #"""
+[
+  {"name":"Search Example","link":"https://example.org/{argument name=\"org\"}/{argument name=\"org\"}?q={argument}"},
+  {"name":"Downloads","link":"~/Downloads","iconName":"folder-16","openWith":"Finder"},
+  {"name":"Music","link":"spotify://playlist/demo","openWith":"Music"}
+]
+"""#
+let records = try QuicklinkTransfer.decode(Data(source.utf8))
+precondition(records.count == 3 && records[1].iconName == "folder-16" && records[1].openWith == "Finder")
+precondition(records[1].opener != nil && records[1].destination(query: "")!.isFileURL)
+let template = QuicklinkTemplate(records[0].target)!
+precondition(template.fields.count == 2)
+let resolved = template.destination(["a/b", "c & d"])!
+precondition(resolved.absoluteString == "https://example.org/a%2Fb/a%2Fb?q=c%20%26%20d")
+precondition(QuicklinkTemplate("https://example.org/{argument}/{argument}")!.fields.count == 2)
+precondition(QuicklinkTemplate("https://example.org/{argument}/{argument}/{argument}/{argument}") == nil)
+let existing = Quicklink(name: "Keep", target: "/tmp/fixture", application: nil)
+let conflict = Quicklink(name: "Downloads", target: "/tmp/another-fixture", application: nil)
+let merged = QuicklinkTransfer.merge(records + [records[0], conflict], existing: [existing], builtIns: [])
+precondition(merged.added == 3 && merged.duplicates == 1 && merged.conflicts == 1 && merged.links.first?.name == "Keep")
+let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+defer { try? FileManager.default.removeItem(at: directory) }
+let file = directory.appendingPathComponent("fixture.json")
+try QuicklinkTransfer.export(merged.links, to: file)
+let again = try QuicklinkTransfer.decode(Data(contentsOf: file))
+let reimport = QuicklinkTransfer.merge(again, existing: merged.links, builtIns: [])
+precondition(reimport.added == 0 && reimport.duplicates == 4 && reimport.conflicts == 0)
+let legacy = Quicklink(name: "Legacy", target: "https://example.org/{query}/{query}", application: nil)
+try QuicklinkTransfer.export([legacy], to: file)
+let portable = try QuicklinkTransfer.decode(Data(contentsOf: file))
+precondition(QuicklinkTemplate(portable[0].target)!.fields.count == 1 && !portable[0].target.contains("{query}"))
+precondition(QuicklinkTransfer.merge(portable, existing: [legacy], builtIns: []).duplicates == 1)
+for invalid in [
+    #"[{"name":"Valid","link":"https://example.org"},{"name":"Invalid","link":"https://example.org/{clipboard}"}]"#,
+    #"[{"name":"Invalid","link":"https://{argument}/"}]"#, #"[{"name":"Missing link"}]"#, #"[{"name":"Extra","link":"https://example.org","unknown":true}]"#,
+    #"[{"name":"Unsupported file template","link":"~/Downloads/{argument}"}]"#, #"{"name":"Not an array"}"#
+] {
+    do { _ = try QuicklinkTransfer.decode(Data(invalid.utf8)); fatalError("Accepted invalid input") } catch {}
+}
+print("Raycast schema, file paths, opener, icon, argument encoding/reuse, conflicts, full validation and idempotent round trip passed")

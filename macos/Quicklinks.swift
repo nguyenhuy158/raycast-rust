@@ -4,21 +4,26 @@ struct Quicklink: Codable {
     static let placeholder = "{query}"
     static let createTitle = "Create Quicklink"
     static let defaultsKey = "savedQuicklinks"
-    private static let queryCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_~")
     let name: String
     let target: String
     let application: URL?
+    var iconName: String? = nil
+    var openWith: String? = nil
 
     func destination(query: String) -> URL? {
-        if target.hasPrefix("/") { return URL(fileURLWithPath: target) }
-        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: Self.queryCharacters),
-              let boundary = target.range(of: "://")?.upperBound,
-              let authority = target[boundary...].split(whereSeparator: { "/?#".contains($0) }).first,
-              !authority.contains(Self.placeholder),
-              let url = URL(string: target.replacingOccurrences(of: Self.placeholder, with: encoded)),
-              let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
-              url.host?.isEmpty == false, url.user == nil, url.password == nil else { return nil }
-        return url
+        guard let template = QuicklinkTemplate(target) else { return nil }
+        return template.destination(Array(repeating: query, count: template.fields.count))
+    }
+
+    var opener: URL? {
+        if let application { return application }
+        guard let openWith else { return nil }
+        if openWith.hasPrefix("/") {
+            let url = URL(fileURLWithPath: openWith)
+            return Bundle(url: url)?.executableURL == nil ? nil : url
+        }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: openWith) { return url }
+        return NSWorkspace.shared.fullPath(forApplication: openWith).map { URL(fileURLWithPath: $0) }
     }
 
     static func prompt(_ title: String, fields: [NSTextField], action: String) -> Bool {
@@ -58,5 +63,70 @@ struct QuicklinkCache {
             previousData = data
         }
         return links
+    }
+}
+
+struct QuicklinkTemplate {
+    private static let argument = try! NSRegularExpression(pattern: #"[{]argument(?: name="([^"{}]+)")?[}]|[{]query[}]"#)
+    private static let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_~.")
+    private static let maximumArguments = 3
+    private static let schemeSeparator = "://"
+    private static let allowedSchemes: Set<String> = ["http", "https", "spotify", "slack", "shortcuts"]
+    private static let legacyName = "query"
+    private let parts: [String]
+    private let slots: [Int]
+    private let path: String?
+    let fields: [String]
+
+    init?(_ target: String) {
+        if target.hasPrefix("/") || target.hasPrefix("~/") {
+            path = (target as NSString).expandingTildeInPath
+            fields = []
+            parts = []
+            slots = []
+            return
+        }
+        path = nil
+        guard let boundary = target.range(of: Self.schemeSeparator)?.upperBound else { return nil }
+        let authority = target[boundary...].prefix { !"/?#".contains($0) }
+        guard !authority.contains("{"), !authority.contains("}") else { return nil }
+        let source = target as NSString
+        var pieces: [String] = []
+        var positions: [Int] = []
+        var labels: [String] = []
+        var named: [String: Int] = [:]
+        var cursor = 0
+        for match in Self.argument.matches(in: target, range: NSRange(location: 0, length: source.length)) {
+            pieces.append(source.substring(with: NSRange(location: cursor, length: match.range.location - cursor)))
+            let name = match.range(at: 1).location != NSNotFound ? source.substring(with: match.range(at: 1))
+                : (source.substring(with: match.range) == Quicklink.placeholder ? Self.legacyName : nil)
+            if let name, let slot = named[name] {
+                positions.append(slot)
+            } else {
+                guard labels.count < Self.maximumArguments else { return nil }
+                if let name { named[name] = labels.count }
+                positions.append(labels.count)
+                labels.append(name ?? "Argument " + String(labels.count + 1))
+            }
+            cursor = NSMaxRange(match.range)
+        }
+        pieces.append(source.substring(from: cursor))
+        guard pieces.allSatisfy({ !$0.contains("{") && !$0.contains("}") }) else { return nil }
+        fields = labels
+        slots = positions
+        parts = pieces
+    }
+
+    func destination(_ values: [String]) -> URL? {
+        guard values.count == fields.count else { return nil }
+        if let path { return URL(fileURLWithPath: path) }
+        var result = parts[0]
+        for (index, slot) in slots.enumerated() {
+            guard !values[slot].isEmpty, let encoded = values[slot].addingPercentEncoding(withAllowedCharacters: Self.safe) else { return nil }
+            result += encoded + parts[index + 1]
+        }
+        guard let url = URL(string: result), let scheme = url.scheme?.lowercased(), Self.allowedSchemes.contains(scheme),
+              url.host?.isEmpty == false, url.user == nil, url.password == nil else { return nil }
+        return url
     }
 }
