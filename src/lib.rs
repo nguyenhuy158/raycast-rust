@@ -7,6 +7,15 @@ use std::sync::Arc;
 
 uniffi::setup_scaffolding!();
 
+#[uniffi::export]
+pub fn search_actions(titles: Vec<String>, query: String) -> Vec<u64> {
+    let keys: Vec<_> = titles.iter().map(|title| title.to_lowercase()).collect();
+    catalog::search_keys(keys.iter().map(String::as_str), &query)
+        .into_iter()
+        .map(|index| index as u64)
+        .collect()
+}
+
 #[derive(uniffi::Object)]
 pub struct Catalog {
     apps: Vec<catalog::App>,

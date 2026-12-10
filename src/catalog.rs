@@ -79,20 +79,24 @@ enum Rank {
 }
 
 pub fn search(apps: &[App], input: &str) -> Vec<usize> {
+    search_keys(apps.iter().map(|app| app.key.as_str()), input)
+}
+
+pub fn search_keys<'a>(keys: impl ExactSizeIterator<Item = &'a str>, input: &str) -> Vec<usize> {
     let query = input.trim().to_lowercase();
     if query.is_empty() {
-        return (0..apps.len()).collect();
+        return (0..keys.len()).collect();
     }
     let mut matches = Vec::new();
-    for (index, app) in apps.iter().enumerate() {
-        let rank = if app.key == query {
+    for (index, key) in keys.enumerate() {
+        let rank = if key == query {
             Rank::Exact
-        } else if app.key.starts_with(&query) {
+        } else if key.starts_with(&query) {
             Rank::Prefix
-        } else if app.key.contains(&query) {
+        } else if key.contains(&query) {
             Rank::Contains
         } else {
-            let mut letters = app.key.chars();
+            let mut letters = key.chars();
             if !query.chars().all(|q| letters.any(|c| c == q)) {
                 continue;
             }
