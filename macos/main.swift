@@ -44,6 +44,7 @@ private enum SearchResult {
     case application(UInt64)
     case createSnippet, importSnippets, searchSnippets(String)
     case snippet(Snippet)
+    case sequence(SequenceCommand)
     case clipboardCommand
     case createQuicklink, quicklinkTransfer(QuicklinkTransfer)
     case quicklink(Quicklink)
@@ -83,6 +84,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private static let clipboardTitle = "Clipboard History"
     private let history = ClipboardHistory(archive: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Raycast Rust/PinnedClipboard.plist"))
+    private var sequenceHUD: NSPanel?
+    private static let sequenceHUDInset: CGFloat = 16
+    private static let sequenceHUDDuration = DispatchTimeInterval.milliseconds(1200)
+    private let sequence = ClipboardSequence()
+    private static let pasteActivationDelay = DispatchTimeInterval.milliseconds(150)
     private var importingClipboard = false
     private var actionPanel: ActionPanel?
     private var snippetEditor: SnippetEditor?
@@ -238,7 +244,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     @objc private func showSettings() {
         if settings == nil {
-            settings = LauncherSettings(binding: launcherShortcut, history: history) { [weak self] in
+            settings = LauncherSettings(binding: launcherShortcut, history: history, sequence: sequence) { [weak self] in
                 self?.shortcutHint = nil
                 self?.refresh()
             }
@@ -403,6 +409,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             let noteCommands: [(String, SearchResult)] = [(FloatingNote.title, .notesCommand), (FloatingNote.createTitle, .createNote), (FloatingNote.searchTitle, .searchNotes)]
             let matchingNotes = noteCommands.filter { query.isEmpty || $0.0.localizedCaseInsensitiveContains(query) }.map { $0.1 }
             if query.isEmpty { matches.append(contentsOf: matchingNotes) } else { matches.insert(contentsOf: matchingNotes, at: 0) }
+            for command in SequenceCommand.allCases where query.isEmpty || command.rawValue.localizedCaseInsensitiveContains(query) {
+                matches.append(.sequence(command))
+            }
             if query.isEmpty { matches.append(.clipboardCommand) }
             else if Self.clipboardTitle.localizedCaseInsensitiveContains(query) { matches.insert(.clipboardCommand, at: 0) }
             let favoriteSnippets = Set(favorites.ids.compactMap { id -> UUID? in
@@ -504,7 +513,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .emoji: openButton.title = canInsert ? "Insert Emoji  ↵" : "Copy Emoji  ↵"
         case .application: openButton.title = "Open Application  ↵"
         case .quicklink: openButton.title = "Open Quicklink  ↵"
-        case .quickAICommand, .emojiCommand, .createQuicklink, .quicklinkTransfer, .notesCommand, .createNote, .searchNotes, .focusCommand, .settingsCommand, .clipboardCommand: openButton.title = "Open Command  ↵"
+        case .quickAICommand, .emojiCommand, .createQuicklink, .quicklinkTransfer, .notesCommand, .createNote, .searchNotes, .focusCommand, .settingsCommand, .sequence, .clipboardCommand: openButton.title = "Open Command  ↵"
         case .clip: openButton.title = "Paste Entry  ↵"
         case nil: openButton.title = browsingHistory && !history.active ? "Start Recording" : "Open"
         }
@@ -714,6 +723,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 items = [("Copy Entry", #selector(copyEntry)), ("Rename Entry…", #selector(renameEntry)),
                          (entry.pinned ? "Unpin" : "Pin", #selector(pinEntry)), ("Delete Entry", #selector(deleteEntry))]
             }
+            items.append((SequenceCommand.paste.rawValue, #selector(pasteSequentially)))
+            items.append((SequenceCommand.reset.rawValue, #selector(resetSequence)))
             items.append((history.active ? "Pause Recording" : "Start Recording", #selector(toggleCapture)))
             if !importingClipboard { items.append(("Import Raycast Clipboard History…", #selector(importClipboard))) }
             choices = items
@@ -1074,6 +1085,13 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             return
         }
         if case .notesCommand = selectedResult { panel.orderOut(nil); note.show(); return }
+        if case let .sequence(command) = selectedResult {
+            switch command {
+            case .paste: pasteSequentially()
+            case .reset: resetSequence()
+            }
+            return
+        }
         if case .clipboardCommand = selectedResult {
             clipboardTypes.selectItem(at: 0)
             browsingHistory = true
@@ -1233,6 +1251,64 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     @objc private func copyEmoji() { _ = copySelectedEmoji() }
+
+    @objc private func resetSequence() {
+        sequence.reset()
+        dismiss()
+        showSequenceHUD("Paste sequence reset")
+    }
+
+    private func showSequenceHUD(_ message: String) {
+        sequenceHUD?.orderOut(nil)
+        let label = NSTextField(labelWithString: message)
+        label.sizeToFit()
+        let inset = Self.sequenceHUDInset
+        let frame = NSRect(origin: .zero, size: NSSize(width: label.frame.width + inset * 2, height: label.frame.height + inset))
+        let hud = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        hud.isOpaque = false
+        hud.backgroundColor = .clear
+        hud.hasShadow = true
+        hud.ignoresMouseEvents = true
+        hud.level = .floating
+        let background = NSVisualEffectView(frame: frame)
+        background.wantsLayer = true
+        background.layer?.cornerRadius = inset / 2
+        background.layer?.masksToBounds = true
+        background.material = .hudWindow
+        background.state = .active
+        label.setFrameOrigin(NSPoint(x: inset, y: inset / 2))
+        background.addSubview(label)
+        hud.contentView = background
+        hud.center()
+        hud.orderFrontRegardless()
+        sequenceHUD = hud
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.sequenceHUDDuration) { [weak self] in
+            hud.orderOut(nil)
+            if self?.sequenceHUD === hud { self?.sequenceHUD = nil }
+        }
+    }
+
+    @objc private func pasteSequentially() {
+        guard canInsert, let target = pasteTarget else {
+            footer.stringValue = "Allow Accessibility and open the launcher from the destination app."
+            return
+        }
+        if history.active { history.capture() }
+        guard !history.entries.isEmpty else { footer.stringValue = "Clipboard history is empty"; return }
+        dismiss()
+        target.activate(options: [])
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pasteActivationDelay) {
+            guard NSWorkspace.shared.frontmostApplication == target, AXIsProcessTrusted(),
+                  let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
+                  let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else { return }
+            if !self.sequence.paste(from: self.history, send: {
+                for event in [down, up] {
+                    event.flags = .maskCommand
+                    event.postToPid(target.processIdentifier)
+                }
+            }) { self.showSequenceHUD("End of paste sequence") }
+        }
+    }
 
     private func pasteIntoTarget(text: String? = nil) {
         guard let target = pasteTarget, !target.isTerminated, AXIsProcessTrusted() else {
@@ -1430,6 +1506,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             title = FloatingNote.title
             type = "Command"
             icon = NSImage(systemSymbolName: "note.text", accessibilityDescription: nil)
+        case let .sequence(command):
+            title = command.rawValue
+            type = "Command"
+            icon = NSImage(systemSymbolName: "list.clipboard", accessibilityDescription: nil)
         case .clipboardCommand:
             title = Self.clipboardTitle
             type = "Command"

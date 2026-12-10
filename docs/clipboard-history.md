@@ -34,3 +34,9 @@ Concealed, transient and auto-generated items are always skipped. Exclusion deci
 The importer reads the v2 `RAYCFG3` format. Each item in a supported entry needs a nonempty plain-text representation. Grouped text keeps its order. Entries with extra formats are reduced to plain text. If any item has no supported plain text, the whole entry is skipped. Preview reports the number reduced to text, the number skipped and how many skipped entries were pinned. Imported text and pins survive relaunch. Repeating the same import preserves local entries and avoids adding the same imported entries twice.
 
 The source export stays on disk. The passphrase is used locally to unlock it. Support was tested with a synthetic encrypted export. An import from a real owner export still needs verification.
+
+## Paste Sequentially
+
+Open the launcher from the destination app, search **Paste Sequentially**, and press Return. Each invocation pastes one entry, newest first, including all captured formats and grouped items. A pin keeps an entry in history without moving it ahead of newer copies in the sequence. macOS Accessibility permission is required to send the paste keystroke. The commands are also available in Clipboard History’s Actions panel.
+
+A new clipboard change or the configured idle timeout starts again at the newest entry. At the end, the launcher shows **End of paste sequence**. Run **Reset Paste Sequence** to start over immediately. In Settings, choose a timeout of 30 seconds, 1 minute (default), or 3 minutes. **Add a new line after pasting text** defaults to on and applies to plain text, HTML and RTF. Links retain their URL representation. Files and images keep their original data. Entries saved before copy timestamps were introduced use their existing order after dated entries.
