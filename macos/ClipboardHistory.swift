@@ -1,5 +1,6 @@
 import AppKit
 import ImageIO
+import Vision
 
 enum ClipboardKind: String, CaseIterable {
     case text = "Text", image = "Images", file = "Files", link = "Links", email = "Emails", color = "Colors"
@@ -67,6 +68,50 @@ enum ClipboardFormat: String, CaseIterable {
     }
 }
 
+enum ClipboardImageText: String, CaseIterable {
+    case text = "Copy Text from Image"
+    case qr = "Copy Text from QR Code"
+
+    private static let maxDimension = 4096
+    private static let lineBreak = "\n"
+
+    var emptyMessage: String {
+        switch self {
+        case .text: return "No text found in the image"
+        case .qr: return "No QR code found in the image"
+        }
+    }
+
+    func extract(from images: [Data]) throws -> String {
+        try images.flatMap { data -> [String] in
+            try autoreleasepool {
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: Self.maxDimension
+                ]
+                guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                let handler = VNImageRequestHandler(cgImage: image)
+                switch self {
+                case .text:
+                    let request = VNRecognizeTextRequest()
+                    request.recognitionLevel = .accurate
+                    try handler.perform([request])
+                    return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+                case .qr:
+                    let request = VNDetectBarcodesRequest()
+                    request.symbologies = [.qr]
+                    try handler.perform([request])
+                    return (request.results ?? []).compactMap(\.payloadStringValue)
+                }
+            }
+        }.filter { !$0.isEmpty }.joined(separator: Self.lineBreak)
+    }
+}
+
 struct ClipboardEntry: Codable, Equatable {
     let id: UUID
     let items: [[String: Data]]
@@ -127,6 +172,10 @@ struct ClipboardEntry: Codable, Equatable {
         items = encoded
     }
 
+    var images: [Data] {
+        items.compactMap { $0[NSPasteboard.PasteboardType.png.rawValue] ?? $0[NSPasteboard.PasteboardType.tiff.rawValue] }
+    }
+
     var pasteFormats: [ClipboardFormat] {
         ClipboardFormat.allCases.filter { format in items.allSatisfy(format.accepts) }
     }
@@ -159,6 +208,7 @@ final class ClipboardHistory {
     private let archive: URL
     private var observed: Int
     private var timer: Timer?
+    private var recognizing = false
     private(set) var entries: [ClipboardEntry]
     var changed: (() -> Void)?
     var active: Bool { timer != nil }
@@ -237,6 +287,33 @@ final class ClipboardHistory {
         encoder.outputFormat = .binary
         try encoder.encode(list.filter(\.pinned)).write(to: archive, options: [.atomic])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path)
+    }
+
+    func copyImageText(_ mode: ClipboardImageText, from entry: ClipboardEntry, report: @escaping (String) -> Void) {
+        guard !recognizing else { report("Image recognition in progress…"); return }
+        let initialChange = board.changeCount
+        let images = entry.images
+        recognizing = true
+        report("Reading image…")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try mode.extract(from: images) }
+            DispatchQueue.main.async {
+                self.recognizing = false
+                switch result {
+                case .success(let text):
+                    guard !text.isEmpty else { report(mode.emptyMessage); return }
+                    guard self.board.changeCount == initialChange else {
+                        report("Clipboard changed. Run the action again to copy.")
+                        return
+                    }
+                    self.board.clearContents()
+                    let written = self.board.setString(text, forType: .string)
+                    self.observed = self.board.changeCount
+                    report(written ? "Copied" : "Copy failed")
+                case .failure(let error): report(error.localizedDescription)
+                }
+            }
+        }
     }
 
     func restore(_ entry: ClipboardEntry, format: ClipboardFormat? = nil) -> Bool {

@@ -437,6 +437,13 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                     item.target = self
                     item.representedObject = format.rawValue
                 }
+                if !entry.images.isEmpty {
+                    for mode in ClipboardImageText.allCases {
+                        let item = menu.addItem(withTitle: mode.rawValue, action: #selector(copyImageText(_:)), keyEquivalent: "")
+                        item.target = self
+                        item.representedObject = mode.rawValue
+                    }
+                }
                 items = [("Copy Entry", #selector(copyEntry)), ("Rename Entry…", #selector(renameEntry)),
                          (entry.pinned ? "Unpin" : "Pin", #selector(pinEntry)), ("Delete Entry", #selector(deleteEntry))]
             }
@@ -467,6 +474,15 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if history.active { history.stop() } else { history.start() }
         UserDefaults.standard.set(history.active, forKey: Self.captureKey)
         refresh()
+    }
+
+    @objc private func copyImageText(_ sender: NSMenuItem) {
+        guard let value = sender.representedObject as? String, let mode = ClipboardImageText(rawValue: value),
+              let entry = selectedClip else { return }
+        history.copyImageText(mode, from: entry) { [weak self] message in
+            guard let self, self.browsingHistory, self.selectedClip?.id == entry.id else { return }
+            self.footer.stringValue = message
+        }
     }
 
     @objc private func pasteFormatted(_ sender: NSMenuItem) {
