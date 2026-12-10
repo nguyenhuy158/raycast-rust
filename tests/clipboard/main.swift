@@ -105,3 +105,37 @@ precondition(!history.restore(corruptEntry, format: .png))
 history.capture()
 precondition(history.entries.contains { $0.label == "Unobserved copy" })
 print("Grouped pin reload, original rich formats, plain text, HTML, RTF and TIFF-to-PNG passed")
+
+let pressureArchive = directory.appendingPathComponent("many-pins.plist")
+var savedPins = [ClipboardEntry]()
+for index in 0..<105 {
+    board.clearContents()
+    board.setString("Saved pin \(index)", forType: .string)
+    var entry = ClipboardEntry(board: board)!
+    entry.pinned = true
+    savedPins.append(entry)
+}
+try PropertyListEncoder().encode(savedPins).write(to: pressureArchive)
+let fullHistory = ClipboardHistory(board: board, archive: pressureArchive)
+for index in 0..<102 {
+    board.clearContents()
+    board.setString("Recent copy \(index)", forType: .string)
+    fullHistory.capture()
+}
+precondition(fullHistory.entries.filter(\.pinned) == savedPins)
+let recentCopies = fullHistory.entries.filter { !$0.pinned }
+precondition(recentCopies.count == 100 && recentCopies.first?.label == "Recent copy 101")
+try fullHistory.rename(savedPins.last!.id, to: "Last retained pin")
+let persisted = ClipboardHistory(board: board, archive: pressureArchive).entries
+precondition(persisted.map(\.id) == savedPins.map(\.id) && persisted.last?.displayName == "Last retained pin")
+print("105 pins survived 102 new copies, rename and archive reload")
+
+for value in UInt8(1)...5 {
+    board.clearContents()
+    board.setData(Data(repeating: value, count: ClipboardEntry.maxBytes), forType: .png)
+    fullHistory.capture()
+}
+let boundedImages = fullHistory.entries.filter { $0.kind == .image }
+precondition(boundedImages.count == 4 && boundedImages.first?.items.first?[NSPasteboard.PasteboardType.png.rawValue]?.first == 5)
+precondition(fullHistory.entries.filter(\.pinned).map(\.id) == savedPins.map(\.id))
+print("Recent images respect the 64 MiB budget while pins stay available")

@@ -243,13 +243,13 @@ final class ClipboardHistory {
         }
         next.insert(newest, at: 0)
         var size = 0
-        next = (next.filter(\.pinned) + next.filter { !$0.pinned }).prefix(Self.entryLimit).filter { item in
+        let recent = next.filter { !$0.pinned }.prefix(Self.entryLimit).filter { item in
             let bytes = item.items.reduce(0) { total, types in total + types.values.reduce(0) { $0 + $1.count } }
             guard size + bytes <= Self.byteLimit else { return false }
             size += bytes
             return true
         }
-        entries = next
+        entries = next.filter(\.pinned) + recent
         changed?()
     }
 
