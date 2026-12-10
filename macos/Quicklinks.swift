@@ -43,3 +43,20 @@ struct Quicklink: Codable {
         return field
     }
 }
+
+struct QuicklinkCache {
+    private var previousData: Data?
+    private var links: [Quicklink] = []
+
+    mutating func load(_ data: Data?) throws -> [Quicklink] {
+        if data != previousData {
+            if let data {
+                links = try PropertyListDecoder().decode([Quicklink].self, from: data)
+            } else {
+                links = []
+            }
+            previousData = data
+        }
+        return links
+    }
+}
