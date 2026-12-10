@@ -4,11 +4,11 @@ Compared on 2026-12-10 against Raycast Rust 0.3.0. The reference for screen layo
 
 ## Early port priorities
 
-These six features are pending in v0.3.0. The order follows [Umino’s daily Raycast workflows](https://note.com/taraco_mom/n/n025eea326427?hl=en).
+Clipboard History is in progress in v0.4.0. The other five features are pending. The order follows [Umino’s daily Raycast workflows](https://note.com/taraco_mom/n/n025eea326427?hl=en).
 
 | Priority | Feature | Acceptance scenario on macOS |
 | --- | --- | --- |
-| 1 | Clipboard History | Retrieve and paste an older text, URL, file or image. Pin an image and find it again. |
+| 1 | [Clipboard History (partial)](clipboard-history.md) | Retrieve and paste an older text, URL, file or image. Pin an image and find it again. |
 | 2 | Raycast Notes | Open a floating note over another app and enter Markdown headings and lists. |
 | 3 | Quicklinks | Enter a search term for YouTube, Google, Maps, Amazon or Rakuten. Open a saved Canva project in a browser and an Obsidian vault folder in VS Code. |
 | 4 | Emoji Picker | Search by name or meaning and insert the chosen emoji into the active text field. |
@@ -17,7 +17,7 @@ These six features are pending in v0.3.0. The order follows [Umino’s daily Ray
 
 ## Core Features
 
-All 13 features listed in the [Raycast homepage footer](https://www.raycast.com/) are pending in v0.3.0. Calculator covers inline calculations and conversions. Raycast MCP refers to the server that exposes Raycast tools to other clients.
+The 13 features below follow the [Raycast homepage footer](https://www.raycast.com/). Clipboard History has partial coverage in v0.4.0. Calculator covers inline calculations and conversions. Raycast MCP refers to the server that exposes Raycast tools to other clients.
 
 - [ ] [Raycast AI](https://www.raycast.com/core-features/ai)
 - [ ] [Raycast Notes](https://www.raycast.com/core-features/notes)
