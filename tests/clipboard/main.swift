@@ -139,3 +139,26 @@ let boundedImages = fullHistory.entries.filter { $0.kind == .image }
 precondition(boundedImages.count == 4 && boundedImages.first?.items.first?[NSPasteboard.PasteboardType.png.rawValue]?.first == 5)
 precondition(fullHistory.entries.filter(\.pinned).map(\.id) == savedPins.map(\.id))
 print("Recent images respect the 64 MiB budget while pins stay available")
+
+let snippetBoard = NSPasteboard.withUniqueName()
+defer { snippetBoard.releaseGlobally() }
+let snippetRich = NSPasteboardItem()
+snippetRich.setData(Data(#"{\rtf1\ansi\b Bold}"#.utf8), forType: .rtf)
+let snippetURL = NSPasteboardItem()
+snippetURL.setString("https://example.org", forType: .URL)
+let snippetPlain = NSPasteboardItem()
+snippetPlain.setString("  Keep whitespace  ", forType: .string)
+snippetBoard.clearContents()
+precondition(snippetBoard.writeObjects([snippetPlain, snippetRich, snippetURL]))
+let snippetGeneration = snippetBoard.changeCount
+let snippetGroup = ClipboardEntry(board: snippetBoard)!
+precondition(snippetGroup.snippetText() == "  Keep whitespace  \nBold\nhttps://example.org")
+precondition(snippetBoard.changeCount == snippetGeneration)
+let snippetFile = NSPasteboardItem()
+snippetFile.setString("file:///tmp/fixture", forType: .fileURL)
+snippetFile.setString("/tmp/fixture", forType: .string)
+precondition(ClipboardEntry(items: [snippetPlain, snippetFile])?.supportsSnippet == false)
+let blank = NSPasteboardItem()
+blank.setString(" \n ", forType: .string)
+precondition(ClipboardEntry(items: [blank])?.snippetText() == nil)
+print("Snippet drafts preserve grouped text, links and whitespace, reject file groups, and leave the private pasteboard unchanged")

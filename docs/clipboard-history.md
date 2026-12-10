@@ -48,3 +48,7 @@ On a Mac running English Raycast v1, choose **Clipboard History → Actions → 
 Review the verified, pinned, skipped and combined counts, then choose **Import**. Eligible entries must be identified as text and match both the full displayed row and the source character count. A shortened row, uncertain pin state, image, file or group cannot establish the original text this way. Equal UTF-8 texts are combined and a pinned copy retains its pin. The import saves plain text with unknown source dates. A repeat preserves locally removed pins. Long scans pause every two minutes. Choose **Continue Scan** to read the next part of the same list, or **Import** to save the verified subset. A clipboard change prevents resuming. The preview also reports when the row or size limit prevents further scanning.
 
 Before changing an existing archive, the app saves a private copy in the **Clipboard Migration Backups** folder alongside **PinnedClipboard.plist** in Application Support/Raycast Rust. For a first-time import, a backup ending in **.empty.plist** records the empty starting history. A v2 export remains the option for supported entries that need richer data.
+
+## Save as Snippet
+
+Select a text entry in Clipboard History, press **⌘K**, and choose **Save as Snippet**. Give it a name and optionally a keyword, edit the prefilled text, then save. Rich text becomes plain text. For a group of text items, each item starts on a new line in its original order. Saving opens the new item in Search Snippets. Cancel returns to the selected clipboard entry.

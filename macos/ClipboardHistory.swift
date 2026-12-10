@@ -207,6 +207,29 @@ struct ClipboardEntry: Codable, Equatable {
         items.compactMap { $0[NSPasteboard.PasteboardType.png.rawValue] ?? $0[NSPasteboard.PasteboardType.tiff.rawValue] }
     }
 
+    private static let snippetSeparator = "\n"
+    static let saveAsSnippetTitle = "Save as Snippet"
+
+    var supportsSnippet: Bool {
+        !items.isEmpty && items.allSatisfy { item in
+            item[NSPasteboard.PasteboardType.fileURL.rawValue] == nil &&
+                item[NSPasteboard.PasteboardType.png.rawValue] == nil &&
+                item[NSPasteboard.PasteboardType.tiff.rawValue] == nil &&
+                ClipboardFormat.plainText.accepts(item)
+        }
+    }
+
+    func snippetText() -> String? {
+        guard supportsSnippet else { return nil }
+        var parts = [String]()
+        for item in items {
+            guard let text = ClipboardFormat.plainText.convert(item)?.string(forType: .string) else { return nil }
+            parts.append(text)
+        }
+        let text = parts.joined(separator: Self.snippetSeparator)
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+    }
+
     var pasteFormats: [ClipboardFormat] {
         ClipboardFormat.allCases.filter { format in items.allSatisfy(format.accepts) }
     }
