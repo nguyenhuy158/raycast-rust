@@ -5,6 +5,17 @@ enum WindowCommand: String, CaseIterable {
     case left = "Left Half", right = "Right Half", top = "Top Half", bottom = "Bottom Half"
     case topLeft = "Top Left Quarter", topRight = "Top Right Quarter"
     case bottomLeft = "Bottom Left Quarter", bottomRight = "Bottom Right Quarter"
+    case firstThird = "First Third"
+    case centerThird = "Center Third"
+    case lastThird = "Last Third"
+    case firstTwoThirds = "First Two Thirds"
+    case lastTwoThirds = "Last Two Thirds"
+    case topLeftSixth = "Top Left Sixth"
+    case topCenterSixth = "Top Center Sixth"
+    case topRightSixth = "Top Right Sixth"
+    case bottomLeftSixth = "Bottom Left Sixth"
+    case bottomCenterSixth = "Bottom Center Sixth"
+    case bottomRightSixth = "Bottom Right Sixth"
     case maximize = "Maximize", center = "Center", restore = "Restore"
 
     static let category = "Window Management"
@@ -18,6 +29,17 @@ enum WindowCommand: String, CaseIterable {
         case .topRight: return .topRightQuarter
         case .bottomLeft: return .bottomLeftQuarter
         case .bottomRight: return .bottomRightQuarter
+        case .firstThird: return .firstThird
+        case .centerThird: return .centerThird
+        case .lastThird: return .lastThird
+        case .firstTwoThirds: return .firstTwoThirds
+        case .lastTwoThirds: return .lastTwoThirds
+        case .topLeftSixth: return .topLeftSixth
+        case .topCenterSixth: return .topCenterSixth
+        case .topRightSixth: return .topRightSixth
+        case .bottomLeftSixth: return .bottomLeftSixth
+        case .bottomCenterSixth: return .bottomCenterSixth
+        case .bottomRightSixth: return .bottomRightSixth
         case .maximize: return .maximize
         case .center: return .center
         case .restore: return nil
