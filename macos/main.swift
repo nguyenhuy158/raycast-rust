@@ -390,7 +390,13 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if browsingHistory {
             var items: [(String, Selector)] = []
             if let entry = selectedClip {
-                items = [("Paste Entry", #selector(openSelection)), ("Copy Entry", #selector(copyEntry)), ("Rename Entry…", #selector(renameEntry)),
+                menu.addItem(withTitle: "Paste Entry", action: #selector(openSelection), keyEquivalent: "").target = self
+                for format in entry.pasteFormats {
+                    let item = menu.addItem(withTitle: format.rawValue, action: #selector(pasteFormatted(_:)), keyEquivalent: "")
+                    item.target = self
+                    item.representedObject = format.rawValue
+                }
+                items = [("Copy Entry", #selector(copyEntry)), ("Rename Entry…", #selector(renameEntry)),
                          (entry.pinned ? "Unpin" : "Pin", #selector(pinEntry)), ("Delete Entry", #selector(deleteEntry))]
             }
             items.append((history.active ? "Pause Recording" : "Start Recording", #selector(toggleCapture)))
@@ -420,6 +426,16 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if history.active { history.stop() } else { history.start() }
         UserDefaults.standard.set(history.active, forKey: Self.captureKey)
         refresh()
+    }
+
+    @objc private func pasteFormatted(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String, let format = ClipboardFormat(rawValue: name),
+              let entry = selectedClip else { return }
+        guard history.restore(entry, format: format) else {
+            footer.stringValue = "Could not convert this entry"
+            return
+        }
+        pasteIntoTarget()
     }
 
     @objc private func filterClipboard() { refresh() }

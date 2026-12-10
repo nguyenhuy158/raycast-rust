@@ -1,7 +1,70 @@
 import AppKit
+import ImageIO
 
 enum ClipboardKind: String, CaseIterable {
     case text = "Text", image = "Images", file = "Files", link = "Links", email = "Emails", color = "Colors"
+}
+
+enum ClipboardFormat: String, CaseIterable {
+    case plainText = "Paste as Plain Text"
+    case png = "Paste as PNG"
+    case rtf = "Paste as RTF"
+    case html = "Paste as HTML"
+
+    private static let pngPixelLimit = ClipboardEntry.maxBytes / MemoryLayout<UInt32>.size
+    private static let htmlIgnored = "//script|//style|//head"
+
+    private var sources: [NSPasteboard.PasteboardType] {
+        switch self {
+        case .plainText: return [.string, .URL, .rtf, .html]
+        case .png: return [.png, .tiff]
+        case .rtf: return [.rtf]
+        case .html: return [.html]
+        }
+    }
+
+    func accepts(_ item: [String: Data]) -> Bool {
+        sources.contains { item[$0.rawValue] != nil }
+    }
+
+    func convert(_ values: [String: Data]) -> NSPasteboardItem? {
+        let item = NSPasteboardItem()
+        for source in sources {
+            guard let data = values[source.rawValue] else { continue }
+            switch self {
+            case .plainText:
+                guard let text = Self.text(data, as: source), item.setString(text, forType: .string) else { continue }
+            case .png where source == .tiff:
+                guard let image = CGImageSourceCreateWithData(data as CFData, nil),
+                      let properties = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
+                      let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                      let height = properties[kCGImagePropertyPixelHeight] as? Int,
+                      width > 0, height > 0, width <= Self.pngPixelLimit / height,
+                      let bitmap = CGImageSourceCreateImageAtIndex(image, 0, nil),
+                      let png = NSBitmapImageRep(cgImage: bitmap).representation(using: .png, properties: [:]),
+                      item.setData(png, forType: .png) else { continue }
+            default:
+                guard item.setData(data, forType: source) else { continue }
+            }
+            return item
+        }
+        return nil
+    }
+
+    private static func text(_ data: Data, as source: NSPasteboard.PasteboardType) -> String? {
+        switch source {
+        case .rtf:
+            return NSAttributedString(rtf: data, documentAttributes: nil)?.string
+        case .html:
+            guard let document = try? XMLDocument(data: data, options: [.documentTidyHTML, .nodeLoadExternalEntitiesNever]) else { return nil }
+            for node in (try? document.nodes(forXPath: htmlIgnored)) ?? [] { node.detach() }
+            return document.rootElement()?.stringValue?.trimmingCharacters(in: .newlines)
+        default:
+            let item = NSPasteboardItem()
+            guard item.setData(data, forType: source) else { return nil }
+            return item.string(forType: source)
+        }
+    }
 }
 
 struct ClipboardEntry: Codable, Equatable {
@@ -54,6 +117,8 @@ struct ClipboardEntry: Codable, Equatable {
             label = originals.count == 1 ? file.lastPathComponent : "\(file.lastPathComponent) +\(originals.count - 1)"
         } else if let text = first.string(forType: .string) ?? first.string(forType: .URL) {
             label = text
+        } else if first.types.contains(.rtf) || first.types.contains(.html) {
+            label = "Rich Text"
         } else {
             label = "Image"
         }
@@ -62,12 +127,25 @@ struct ClipboardEntry: Codable, Equatable {
         items = encoded
     }
 
-    func write(to board: NSPasteboard) -> Bool {
-        let restored = items.map { values in
-            let item = NSPasteboardItem()
-            for (type, data) in values { item.setData(data, forType: .init(type)) }
-            return item
+    var pasteFormats: [ClipboardFormat] {
+        ClipboardFormat.allCases.filter { format in items.allSatisfy(format.accepts) }
+    }
+
+    func write(to board: NSPasteboard, format: ClipboardFormat? = nil) -> Bool {
+        var restored = [NSPasteboardItem]()
+        for values in items {
+            if let format {
+                guard let item = format.convert(values) else { return false }
+                restored.append(item)
+            } else {
+                let item = NSPasteboardItem()
+                for (type, data) in values {
+                    guard item.setData(data, forType: .init(type)) else { return false }
+                }
+                restored.append(item)
+            }
         }
+        guard !restored.isEmpty else { return false }
         board.clearContents()
         return board.writeObjects(restored)
     }
@@ -161,9 +239,9 @@ final class ClipboardHistory {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path)
     }
 
-    func restore(_ entry: ClipboardEntry) -> Bool {
-        let written = entry.write(to: board)
+    func restore(_ entry: ClipboardEntry, format: ClipboardFormat? = nil) -> Bool {
+        guard entry.write(to: board, format: format) else { return false }
         observed = board.changeCount
-        return written
+        return true
     }
 }
