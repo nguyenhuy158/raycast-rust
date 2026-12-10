@@ -22,6 +22,10 @@ const LOG_N: u8 = 14;
 const BLOCK_SIZE: u32 = 8;
 const PARALLELISM: u32 = 1;
 const TEXT_MIME: &str = "text/plain";
+const HTML_MIME: &str = "text/html";
+const RTF_MIME: &str = "text/rtf";
+const APPLICATION_RTF: &str = "application/rtf";
+const RTF_PREFIX: &str = r"{\rtf";
 
 #[derive(Debug, uniffi::Error, thiserror::Error)]
 pub enum RaycastExportError {
@@ -39,7 +43,9 @@ pub enum RaycastExportError {
 
 #[derive(uniffi::Record)]
 pub struct RaycastClipItem {
-    pub text: String,
+    pub text: Option<String>,
+    pub html: Option<String>,
+    pub rtf: Option<String>,
 }
 
 #[derive(uniffi::Record)]
@@ -52,7 +58,7 @@ pub struct RaycastClipRow {
 #[derive(uniffi::Record)]
 pub struct RaycastClipBatch {
     pub rows: Vec<RaycastClipRow>,
-    pub text_only: u64,
+    pub partial: u64,
     pub skipped: u64,
     pub skipped_pins: u64,
 }
@@ -162,7 +168,7 @@ fn decode(raw: &[u8], password: &[u8]) -> Result<RaycastClipBatch, RaycastExport
         .ok_or(RaycastExportError::NoClipboard)?;
     let mut batch = RaycastClipBatch {
         rows: Vec::new(),
-        text_only: 0,
+        partial: 0,
         skipped: 0,
         skipped_pins: 0,
     };
@@ -177,7 +183,7 @@ fn decode(raw: &[u8], password: &[u8]) -> Result<RaycastClipBatch, RaycastExport
         {
             Some((row, simplified)) => {
                 batch.rows.push(row);
-                batch.text_only += u64::from(simplified);
+                batch.partial += u64::from(simplified);
             }
             None => {
                 batch.skipped += 1;
@@ -196,23 +202,46 @@ fn text_row(entry: Entry) -> Option<(RaycastClipRow, bool)> {
     let mut bytes: usize = 0;
     let mut simplified = false;
     for item in entry.items {
-        simplified |= item.representations.len() > 1;
-        let representation = item.representations.into_iter().find(|rep| {
-            !rep.content.is_empty()
-                && rep.content_type.as_deref() != Some("url")
-                && rep
-                    .mime_type
-                    .split(';')
-                    .next()
-                    .is_some_and(|mime| mime.trim().eq_ignore_ascii_case(TEXT_MIME))
-        })?;
-        bytes = bytes.checked_add(representation.content.len())?;
-        if bytes > ITEM_LIMIT {
+        let mut clip = RaycastClipItem {
+            text: None,
+            html: None,
+            rtf: None,
+        };
+        for rep in item.representations {
+            if rep.content.is_empty()
+                || !matches!(rep.content_type.as_deref(), None | Some("text" | "string"))
+            {
+                simplified = true;
+                continue;
+            }
+            let mime = rep.mime_type.split(';').next()?.trim().to_ascii_lowercase();
+            let slot = match mime.as_str() {
+                TEXT_MIME => &mut clip.text,
+                HTML_MIME => &mut clip.html,
+                RTF_MIME | APPLICATION_RTF
+                    if rep.content.starts_with(RTF_PREFIX) && rep.content.is_ascii() =>
+                {
+                    &mut clip.rtf
+                }
+                _ => {
+                    simplified = true;
+                    continue;
+                }
+            };
+            if slot.is_some() {
+                simplified = true;
+                continue;
+            }
+            bytes = bytes.checked_add(rep.content.len())?;
+            if bytes > ITEM_LIMIT {
+                return None;
+            }
+            *slot = Some(rep.content);
+        }
+        if clip.text.is_none() && clip.html.is_none() && clip.rtf.is_none() {
             return None;
         }
-        items.push(RaycastClipItem {
-            text: representation.content,
-        });
+        items.push(clip);
     }
     Some((
         RaycastClipRow {
@@ -253,7 +282,10 @@ mod tests {
         let batch = decode(FIXTURE, PASSWORD).unwrap();
         assert_eq!(batch.rows.len(), 2);
         assert!(batch.rows[0].pinned);
-        assert_eq!(batch.rows[0].items[1].text, "Fixture second");
+        assert_eq!(
+            batch.rows[0].items[1].text.as_deref(),
+            Some("Fixture second")
+        );
         assert!(!batch.rows[1].pinned);
         assert_eq!((batch.skipped, batch.skipped_pins), (1, 1));
     }
@@ -270,7 +302,8 @@ mod tests {
         .unwrap();
         let (row, simplified) = text_row(entry).unwrap();
         assert!(simplified);
-        assert_eq!(row.items[0].text, "fixture");
+        assert_eq!(row.items[0].html.as_deref(), Some("<b>fixture</b>"));
+        assert_eq!(row.items[0].text.as_deref(), Some("fixture"));
     }
 
     #[test]

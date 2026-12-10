@@ -181,18 +181,23 @@ struct ClipboardEntry: Codable, Equatable {
     }
 
     init(importedTexts: [String], pinned: Bool, createdAt: String) throws {
-        guard let first = importedTexts.first else { throw CocoaError(.fileReadCorruptFile) }
-        var size = 0
-        var group: [[String: Data]] = []
-        for text in importedTexts {
-            guard !text.isEmpty, text.utf8.count <= Self.maxBytes - size else { throw CocoaError(.fileReadCorruptFile) }
-            let data = Data(text.utf8)
-            size += data.count
-            group.append([NSPasteboard.PasteboardType.string.rawValue: data])
+        let items = importedTexts.map { [NSPasteboard.PasteboardType.string.rawValue: Data($0.utf8)] }
+        try self.init(importedItems: items, pinned: pinned, createdAt: createdAt)
+    }
+
+    init(importedItems group: [[String: Data]], pinned: Bool, createdAt: String) throws {
+        guard let first = group.first else { throw CocoaError(.fileReadCorruptFile) }
+        var bytes = 0
+        for item in group {
+            guard !item.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+            for data in item.values {
+                guard !data.isEmpty, data.count <= Self.maxBytes - bytes else { throw CocoaError(.fileReadCorruptFile) }
+                bytes += data.count
+            }
         }
         id = UUID()
         items = group
-        label = first
+        label = first[NSPasteboard.PasteboardType.string.rawValue].flatMap { String(data: $0, encoding: .utf8) } ?? "Rich Text"
         self.pinned = pinned
         importedCreatedAt = createdAt
         importedPinned = pinned
@@ -437,15 +442,23 @@ final class ClipboardHistory {
     func mergeImported(_ incoming: [ClipboardEntry]) throws -> Int {
         struct SourceKey: Hashable {
             let createdAt: String
-            var items: [[String: Data]]
-    var copiedAt: Date?
+            let items: [[String: Data]]
         }
+        let plainType = NSPasteboard.PasteboardType.string.rawValue
+        func plainKey(_ key: SourceKey) -> SourceKey? {
+            let plain = key.items.compactMap { item in item[plainType].map { [plainType: $0] } }
+            guard plain.count == key.items.count else { return nil }
+            return SourceKey(createdAt: key.createdAt, items: plain)
+        }
+        var enrichedSources: [SourceKey: Int] = [:]
         var next = entries
         var sources: [SourceKey: Int] = [:]
         var local: [[[String: Data]]: Int] = [:]
         for (index, entry) in next.enumerated() {
             if let date = entry.importedCreatedAt {
-                sources[SourceKey(createdAt: date, items: entry.items)] = index
+                let key = SourceKey(createdAt: date, items: entry.items)
+                sources[key] = index
+                if let plain = plainKey(key), plain != key { enrichedSources[plain] = index }
             } else {
                 local[entry.items] = index
             }
@@ -455,7 +468,16 @@ final class ClipboardHistory {
         for entry in incoming {
             guard let date = entry.importedCreatedAt else { throw CocoaError(.fileReadCorruptFile) }
             let key = SourceKey(createdAt: date, items: entry.items)
-            if let index = sources[key] {
+            let plain = plainKey(key)
+            let upgrade = plain.flatMap { $0 != key ? sources[$0] : nil }
+            if let index = sources[key] ?? upgrade ?? enrichedSources[key] {
+                if let plain, upgrade == index, sources[key] == nil {
+                    next[index].items = entry.items
+                    sources.removeValue(forKey: plain)
+                    sources[key] = index
+                    enrichedSources[plain] = index
+                    updated = true
+                }
                 if entry.pinned && next[index].importedPinned != true {
                     next[index].pinned = true
                     next[index].importedPinned = true
@@ -473,6 +495,7 @@ final class ClipboardHistory {
                 next.append(entry)
                 added += 1
             }
+            if let plain, plain != key { enrichedSources[plain] = sources[key] }
             updated = true
         }
         if updated {
