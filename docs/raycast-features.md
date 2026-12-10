@@ -93,7 +93,7 @@ Unchecked items are missing in the port.
 
 Unchecked items are missing in the port.
 
-- [ ] [Quick AI](https://manual.raycast.com/ai/quick-ai)
+- [x] [Quick AI](https://manual.raycast.com/ai/quick-ai) — open the command or press Tab on a launcher question, choose a local model, ask, stop or clear a streamed plain-text answer. Tools, Markdown rendering and handoff to AI Chat remain open.
 - [ ] [AI Chat](https://manual.raycast.com/ai/ai-chat)
 - [ ] [Dictation](https://manual.raycast.com/ai/dictation)
 - [ ] [Screen awareness](https://manual.raycast.com/ai/screen-awareness)
@@ -105,7 +105,7 @@ Unchecked items are missing in the port.
 - [ ] [Skills](https://manual.raycast.com/ai/skills)
 - [ ] [Projects](https://manual.raycast.com/ai/projects)
 - [ ] [Personalization](https://manual.raycast.com/ai/personalization)
-- [ ] [Local models](https://manual.raycast.com/ai/local-models)
+- [ ] [Local models](https://manual.raycast.com/ai/local-models) — Quick AI discovers installed Ollama models on an explicitly connected loopback port. Integration with other AI commands remains open.
 - [ ] [Extension models](https://manual.raycast.com/ai/extension-models)
 - [ ] [Custom providers](https://manual.raycast.com/ai/custom-providers)
 - [ ] [Bring your own key](https://manual.raycast.com/ai/bring-your-own-key)

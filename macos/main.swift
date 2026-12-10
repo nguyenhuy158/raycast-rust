@@ -48,7 +48,7 @@ private enum SearchResult {
     case quicklink(Quicklink)
     case emoji(EmojiMatch)
     case emojiCommand
-    case focusCommand
+    case focusCommand, quickAICommand
     case settingsCommand
     case createNote, searchNotes, noteDocument(NoteDocument)
     case notesCommand
@@ -66,6 +66,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
     private let currency = CurrencyCalculator()
     private let catalog = Catalog()
+    private lazy var quickAI = QuickAI()
     private let focusStore = FocusStore()
     private lazy var focus = FocusPanel(store: focusStore)
     private lazy var note: FloatingNote = {
@@ -395,6 +396,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             let focusTitle = focusStore.current == nil ? FocusStore.startTitle : FocusStore.activeTitle
             if query.isEmpty { matches.append(.focusCommand) }
             else if focusTitle.localizedCaseInsensitiveContains(query) { matches.insert(.focusCommand, at: 0) }
+            if query.isEmpty { matches.append(.quickAICommand) }
+            else if QuickAI.title.localizedCaseInsensitiveContains(query) { matches.insert(.quickAICommand, at: 0) }
             let noteCommands: [(String, SearchResult)] = [(FloatingNote.title, .notesCommand), (FloatingNote.createTitle, .createNote), (FloatingNote.searchTitle, .searchNotes)]
             let matchingNotes = noteCommands.filter { query.isEmpty || $0.0.localizedCaseInsensitiveContains(query) }.map { $0.1 }
             if query.isEmpty { matches.append(contentsOf: matchingNotes) } else { matches.insert(contentsOf: matchingNotes, at: 0) }
@@ -499,7 +502,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .emoji: openButton.title = canInsert ? "Insert Emoji  ↵" : "Copy Emoji  ↵"
         case .application: openButton.title = "Open Application  ↵"
         case .quicklink: openButton.title = "Open Quicklink  ↵"
-        case .emojiCommand, .createQuicklink, .quicklinkTransfer, .notesCommand, .createNote, .searchNotes, .focusCommand, .settingsCommand, .clipboardCommand: openButton.title = "Open Command  ↵"
+        case .quickAICommand, .emojiCommand, .createQuicklink, .quicklinkTransfer, .notesCommand, .createNote, .searchNotes, .focusCommand, .settingsCommand, .clipboardCommand: openButton.title = "Open Command  ↵"
         case .clip: openButton.title = "Paste Entry  ↵"
         case nil: openButton.title = browsingHistory && !history.active ? "Start Recording" : "Open"
         }
@@ -555,6 +558,12 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 quickLookFile()
                 return true
             }
+        }
+        if key == kVK_Tab, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty == true,
+           !browsingSchedule, !browsingFiles, !browsingSnippets, !browsingEmoji, !browsingHistory, noteSearchID == nil {
+            panel.orderOut(nil)
+            quickAI.open(field.stringValue)
+            return true
         }
         if key == kVK_ANSI_F, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .shift],
            selectedResult.flatMap(favoriteID) != nil {
@@ -975,6 +984,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             return
         }
         if case .settingsCommand = selectedResult { showSettings(); return }
+        if case .quickAICommand = selectedResult { panel.orderOut(nil); quickAI.open(""); return }
         if case .focusCommand = selectedResult { panel.orderOut(nil); focus.show(); return }
         if case .createNote = selectedResult { panel.orderOut(nil); note.create(); return }
         if case .searchNotes = selectedResult { searchNotes(); return }
@@ -1270,6 +1280,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             title = Self.emojiTitle
             type = "Command"
             icon = NSImage(systemSymbolName: "face.smiling", accessibilityDescription: nil)
+        case .quickAICommand:
+            title = QuickAI.title
+            type = "Command"
+            icon = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
         case .settingsCommand:
             title = LauncherSettings.title
             icon = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
