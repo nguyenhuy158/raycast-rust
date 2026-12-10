@@ -6,7 +6,16 @@ struct Snippet: Codable, Equatable {
     static let searchTitle = "Search Snippets"
     static let dateExample = #"{date format="yyyyMMdd"}_"#
     static let maxKeywordUnits = 64
-    private static let datePattern = try! NSRegularExpression(pattern: #"\{date(?: format="([^"\r\n]+)")?\}"#)
+    private enum Token: String { case date, time, datetime, day, uuid }
+    private enum Field: String { case token, options, format, offset }
+    private static let offsetPart = #"[+-][0-9]+[mhdMy]"#
+    private static let offsetValue = #"(?:\#(offsetPart)|"\#(offsetPart)(?: +\#(offsetPart))*")"#
+    private static let attribute = #"format="(?<format>[^"\r\n]+)"|offset=(?<offset>\#(offsetValue))"#
+    private static let tokenPattern = try! NSRegularExpression(pattern: #"\{(?<token>date|time|datetime|day|uuid)(?<options>(?: +(?:\#(attribute)))*)\}"#)
+    private static let attributePattern = try! NSRegularExpression(pattern: attribute)
+    private static let fixedLocale = Locale(identifier: "en_US_POSIX")
+    private static let weekdayTemplate = "EEEE"
+    private static let offsetComponents: [Character: Calendar.Component] = ["m": .minute, "h": .hour, "d": .day, "M": .month, "y": .year]
     let id: UUID
     let name: String
     let keyword: String
@@ -15,19 +24,53 @@ struct Snippet: Codable, Equatable {
     func render(at date: Date = Date(), timeZone: TimeZone = .current) -> String {
         let source = body as NSString
         let result = NSMutableString(string: body)
-        for match in Self.datePattern.matches(in: body, range: NSRange(location: 0, length: source.length)).reversed() {
-            let formatter = DateFormatter()
-            let format = match.range(at: 1)
-            if format.location == NSNotFound {
-                formatter.dateStyle = .medium
-            } else {
-                formatter.locale = Locale(identifier: "en_US_POSIX")
-                formatter.dateFormat = source.substring(with: format)
-            }
-            formatter.timeZone = timeZone
-            result.replaceCharacters(in: match.range, with: formatter.string(from: date))
+        for match in Self.tokenPattern.matches(in: body, range: NSRange(location: 0, length: source.length)).reversed() {
+            guard let token = Token(rawValue: source.substring(with: match.range(withName: Field.token.rawValue))),
+                  let value = Self.value(token, attributes: source.substring(with: match.range(withName: Field.options.rawValue)), date: date, zone: timeZone) else { continue }
+            result.replaceCharacters(in: match.range, with: value)
         }
         return result as String
+    }
+
+    private static func value(_ token: Token, attributes: String, date: Date, zone: TimeZone) -> String? {
+        if token == .uuid { return attributes.isEmpty ? UUID().uuidString : nil }
+        var calendar = Calendar.current
+        calendar.timeZone = zone
+        let source = attributes as NSString
+        var format: String?
+        var offset: String?
+        for part in attributePattern.matches(in: attributes, range: NSRange(location: 0, length: source.length)) {
+            if part.range(withName: Field.format.rawValue).location != NSNotFound {
+                guard format == nil else { return nil }
+                format = source.substring(with: part.range(withName: Field.format.rawValue))
+            } else {
+                guard offset == nil else { return nil }
+                offset = source.substring(with: part.range(withName: Field.offset.rawValue)).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            }
+        }
+        var shifted = date
+        for step in (offset ?? "").split(separator: " ") {
+            guard let unit = step.last.flatMap({ offsetComponents[$0] }), let amount = Int32(step.dropLast()),
+                  let next = calendar.date(byAdding: unit, value: Int(amount), to: shifted) else { return nil }
+            shifted = next
+        }
+        let formatter = DateFormatter()
+        if let format {
+            formatter.locale = fixedLocale
+            formatter.dateFormat = format
+        } else {
+            switch token {
+            case .date: formatter.dateStyle = .medium
+            case .time: formatter.timeStyle = .short
+            case .datetime:
+                formatter.dateStyle = .medium
+                formatter.timeStyle = .short
+            case .day: formatter.setLocalizedDateFormatFromTemplate(weekdayTemplate)
+            case .uuid: return nil
+            }
+        }
+        formatter.timeZone = zone
+        return formatter.string(from: shifted)
     }
 
     func matches(_ query: String) -> Bool {

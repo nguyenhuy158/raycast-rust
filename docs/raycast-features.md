@@ -80,7 +80,7 @@ Unchecked items are missing in the port.
 
 - [ ] [Hyper Key](https://manual.raycast.com/hyper-key)
 - [ ] [Cloud sync](https://manual.raycast.com/cloud-sync)
-- [ ] [Dynamic placeholders](https://manual.raycast.com/dynamic-placeholders)
+- [ ] [Dynamic placeholders](https://manual.raycast.com/dynamic-placeholders) — Snippets expands date, time, date and time, weekday and UUID tokens. Temporal tokens accept a custom format and signed calendar offsets. Locale overrides, argument prompts, modifiers and placeholders that reference other content remain open.
 - [ ] [Browser integration](https://manual.raycast.com/browser-extension)
 - [ ] [Widgets](https://manual.raycast.com/widgets)
 - [ ] [Script commands](https://manual.raycast.com/script-commands)
