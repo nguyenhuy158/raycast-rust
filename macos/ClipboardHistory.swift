@@ -118,6 +118,9 @@ struct ClipboardEntry: Codable, Equatable {
     let label: String
     var pinned: Bool
     var customName: String?
+    var importedCreatedAt: String?
+    var importedPinned: Bool?
+    var isDurable: Bool { pinned || importedCreatedAt != nil }
     var displayName: String { customName ?? label }
     private static let emailPattern = #"^[^@\s]+@[^@\s]+\.[^@\s]+$"#
     private static let colorPattern = #"^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"#
@@ -176,6 +179,24 @@ struct ClipboardEntry: Codable, Equatable {
         items = encoded
     }
 
+    init(importedTexts: [String], pinned: Bool, createdAt: String) throws {
+        guard let first = importedTexts.first else { throw CocoaError(.fileReadCorruptFile) }
+        var size = 0
+        var group: [[String: Data]] = []
+        for text in importedTexts {
+            guard !text.isEmpty, text.utf8.count <= Self.maxBytes - size else { throw CocoaError(.fileReadCorruptFile) }
+            let data = Data(text.utf8)
+            size += data.count
+            group.append([NSPasteboard.PasteboardType.string.rawValue: data])
+        }
+        id = UUID()
+        items = group
+        label = first
+        self.pinned = pinned
+        importedCreatedAt = createdAt
+        importedPinned = pinned
+    }
+
     var images: [Data] {
         items.compactMap { $0[NSPasteboard.PasteboardType.png.rawValue] ?? $0[NSPasteboard.PasteboardType.tiff.rawValue] }
     }
@@ -221,6 +242,7 @@ final class ClipboardHistory {
     private static let interval: TimeInterval = 0.5
     private let board: NSPasteboard
     private let archive: URL
+    private var archiveReadError: Error?
     private var observed: Int
     private var timer: Timer?
     private var recognizing = false
@@ -243,7 +265,14 @@ final class ClipboardHistory {
         self.board = board
         self.archive = archive
         observed = board.changeCount
-        entries = (try? PropertyListDecoder().decode([ClipboardEntry].self, from: Data(contentsOf: archive))) ?? []
+        do {
+            entries = try PropertyListDecoder().decode([ClipboardEntry].self, from: Data(contentsOf: archive))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            entries = []
+        } catch {
+            archiveReadError = error
+            entries = []
+        }
         updateImageIndex()
     }
 
@@ -357,13 +386,22 @@ final class ClipboardHistory {
         }
         next.insert(newest, at: 0)
         var size = 0
-        let recent = next.filter { !$0.pinned }.prefix(Self.entryLimit).filter { item in
+        var recentCount = 0
+        let retained = next.filter { item in
+            if item.pinned { return false }
+            if item.isDurable { return true }
+            guard recentCount < Self.entryLimit else { return false }
+            recentCount += 1
             let bytes = item.items.reduce(0) { total, types in total + types.values.reduce(0) { $0 + $1.count } }
             guard size + bytes <= Self.byteLimit else { return false }
             size += bytes
             return true
         }
-        entries = next.filter(\.pinned) + recent
+        let result = next.filter(\.pinned) + retained
+        if newest.isDurable, entries.filter(\.isDurable).map(\.id) != result.filter(\.isDurable).map(\.id) {
+            do { try storeDurable(result) } catch { return }
+        }
+        entries = result
         changed?()
     }
 
@@ -371,7 +409,7 @@ final class ClipboardHistory {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         var next = entries
         next[index].pinned.toggle()
-        try storePins(next)
+        try storeDurable(next)
         entries = next
         changed?()
     }
@@ -381,25 +419,75 @@ final class ClipboardHistory {
         var next = entries
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         next[index].customName = trimmed.isEmpty ? nil : trimmed
-        if next[index].pinned { try storePins(next) }
+        if next[index].isDurable { try storeDurable(next) }
         entries = next
         changed?()
     }
 
     func remove(_ id: UUID) throws {
         let next = entries.filter { $0.id != id }
-        try storePins(next)
+        try storeDurable(next)
         entries = next
         changed?()
     }
 
-    private func storePins(_ list: [ClipboardEntry]) throws {
+    func mergeImported(_ incoming: [ClipboardEntry]) throws -> Int {
+        struct SourceKey: Hashable {
+            let createdAt: String
+            let items: [[String: Data]]
+        }
+        var next = entries
+        var sources: [SourceKey: Int] = [:]
+        var local: [[[String: Data]]: Int] = [:]
+        for (index, entry) in next.enumerated() {
+            if let date = entry.importedCreatedAt {
+                sources[SourceKey(createdAt: date, items: entry.items)] = index
+            } else {
+                local[entry.items] = index
+            }
+        }
+        var updated = false
+        var added = 0
+        for entry in incoming {
+            guard let date = entry.importedCreatedAt else { throw CocoaError(.fileReadCorruptFile) }
+            let key = SourceKey(createdAt: date, items: entry.items)
+            if let index = sources[key] {
+                if entry.pinned && next[index].importedPinned != true {
+                    next[index].pinned = true
+                    next[index].importedPinned = true
+                    updated = true
+                }
+                continue
+            }
+            if let index = local.removeValue(forKey: entry.items) {
+                next[index].pinned = next[index].pinned || entry.pinned
+                next[index].importedPinned = entry.pinned
+                next[index].importedCreatedAt = date
+                sources[key] = index
+            } else {
+                sources[key] = next.count
+                next.append(entry)
+                added += 1
+            }
+            updated = true
+        }
+        if updated {
+            let retained = next.filter(\.pinned) + next.filter { !$0.pinned }
+            try storeDurable(retained)
+            entries = retained
+            changed?()
+        }
+        return added
+    }
+
+    private func storeDurable(_ list: [ClipboardEntry]) throws {
+        if let archiveReadError { throw archiveReadError }
         let directory = archive.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                attributes: [.posixPermissions: 0o700])
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
-        try encoder.encode(list.filter(\.pinned)).write(to: archive, options: [.atomic])
+        try encoder.encode(list.filter(\.isDurable)).write(to: archive, options: [.atomic])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path)
     }
 

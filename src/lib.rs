@@ -1,4 +1,6 @@
 mod calculator;
+mod clipboard_import;
+pub use clipboard_import::{RaycastClipBatch, RaycastClipItem, RaycastClipRow, RaycastExportError};
 mod catalog;
 mod file_search;
 mod focus;

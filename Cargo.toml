@@ -16,6 +16,12 @@ path = "src/bin/uniffi-bindgen.rs"
 required-features = ["bindings"]
 
 [dependencies]
+aes-gcm = "0.10"
+flate2 = "1"
+hex = "0.4"
+scrypt = { version = "0.11", default-features = false }
+thiserror = "2"
+zeroize = "1"
 emojis = "0.9.1"
 fend-core = "1.5.9"
 meval = "0.2"

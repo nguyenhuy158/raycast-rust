@@ -6,7 +6,7 @@ Type an expression such as `24*7` or a conversion such as `100 USD to JPY` direc
 
 Search for **Raycast Notes** to open a floating Markdown scratchpad. Headings and lists are styled while you type. Your note saves locally and reopens with the command.
 
-Search for **Clipboard History**, press Return, then choose **Start Recording**. Search captured entries and use **⌘K** to copy, pin, delete or pause. Unpinned entries last for the session. Direct paste requires macOS Accessibility permission.
+Search for **Clipboard History**, press Return, then choose **Start Recording**. Search captured entries and use **⌘K** to copy, pin, delete or pause. New, unpinned captures last for the session. [Import a Raycast v2 clipboard export](docs/clipboard-history.md#import-existing-raycast-clipboard-history) to keep its supported text entries and pins across relaunches. Direct paste requires macOS Accessibility permission.
 
 Download the Apple Silicon build from [Releases](https://github.com/nguyenhuy158/raycast-rust/releases). Unzip it and move **Raycast Rust.app** into Applications. The downloadable build is ad-hoc signed. To build locally with Rust and the macOS command-line tools:
 
