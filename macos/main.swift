@@ -59,7 +59,6 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private var matches: [SearchResult] = []
     private static let emojiTitle = "Emoji Picker"
     private static let clipboardTitle = "Clipboard History"
-    private static let captureKey = "clipboardCaptureEnabled"
     private let history = ClipboardHistory(archive: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Raycast Rust/PinnedClipboard.plist"))
     private var actionPanel: ActionPanel?
@@ -121,7 +120,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             self.refresh()
             if let id, let index = self.matches.firstIndex(where: { if case let .clip(entry) = $0 { return entry.id == id }; return false }) { self.select(index) }
         }
-        if UserDefaults.standard.bool(forKey: Self.captureKey) { history.start() }
+        if history.recordingEnabled { history.start() }
         if UserDefaults.standard.bool(forKey: SnippetLibrary.expansionKey) { _ = snippetExpansion.start() }
         schedule.changed = { [weak self] in if let self, self.browsingSchedule { self.refresh() } }
         configureContent()
@@ -216,7 +215,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     @objc private func showSettings() {
         if settings == nil {
-            settings = LauncherSettings(binding: launcherShortcut) { [weak self] in
+            settings = LauncherSettings(binding: launcherShortcut, history: history) { [weak self] in
                 self?.shortcutHint = nil
                 self?.refresh()
             }
@@ -697,8 +696,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     @objc private func toggleCapture() {
-        if history.active { history.stop() } else { history.start() }
-        UserDefaults.standard.set(history.active, forKey: Self.captureKey)
+        history.setRecording(!history.active)
+        settings?.refreshClipboard()
         refresh()
     }
 

@@ -143,8 +143,12 @@ struct ClipboardEntry: Codable, Equatable {
     static let maxBytes = 16 * 1024 * 1024
 
     init?(board: NSPasteboard) {
-        guard let originals = board.pasteboardItems, !originals.isEmpty,
-              originals.allSatisfy({ Self.excluded.isDisjoint(with: $0.types.map(\.rawValue)) }) else { return nil }
+        guard let items = board.pasteboardItems else { return nil }
+        self.init(items: items)
+    }
+
+    init?(items originals: [NSPasteboardItem]) {
+        guard !originals.isEmpty, originals.allSatisfy({ Self.excluded.isDisjoint(with: $0.types.map(\.rawValue)) }) else { return nil }
         var encoded = [[String: Data]]()
         var bytes = 0
         for item in originals {
@@ -201,6 +205,17 @@ struct ClipboardEntry: Codable, Equatable {
 }
 
 final class ClipboardHistory {
+    private static let recordingKey = "clipboardCaptureEnabled"
+    private static let exclusionsKey = "clipboardExcludedApplications"
+    private static let initialExclusions = ["com.apple.Passwords", "com.apple.keychainaccess"]
+    private static let sourceType = NSPasteboard.PasteboardType("org.nspasteboard.source")
+    private let defaults: UserDefaults
+    private let foreground: () -> String?
+    private var activationObserver: NSObjectProtocol?
+    private var previousForeground: String?
+    private(set) var excludedApplications: [String]
+    private var excludedIDs: Set<String>
+    var recordingEnabled: Bool { defaults.bool(forKey: Self.recordingKey) }
     private static let entryLimit = 100
     private static let byteLimit = 64 * 1024 * 1024
     private static let interval: TimeInterval = 0.5
@@ -219,7 +234,12 @@ final class ClipboardHistory {
     var changed: (() -> Void)?
     var active: Bool { timer != nil }
 
-    init(board: NSPasteboard = .general, archive: URL) {
+    init(board: NSPasteboard = .general, archive: URL, defaults: UserDefaults = .standard,
+         foreground: @escaping () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }) {
+        self.defaults = defaults
+        self.foreground = foreground
+        excludedApplications = defaults.stringArray(forKey: Self.exclusionsKey) ?? Self.initialExclusions
+        excludedIDs = Set(excludedApplications.map { $0.lowercased() })
         self.board = board
         self.archive = archive
         observed = board.changeCount
@@ -266,22 +286,70 @@ final class ClipboardHistory {
         }
     }
 
+    func setRecording(_ enabled: Bool) {
+        if enabled { start() } else { stop() }
+        defaults.set(active, forKey: Self.recordingKey)
+        changed?()
+    }
+
+    func setExcluded(_ id: String, excluded: Bool) {
+        let key = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty, excludedIDs.contains(key.lowercased()) != excluded else { return }
+        if excluded { excludedApplications.append(key) }
+        else { excludedApplications.removeAll { $0.caseInsensitiveCompare(key) == .orderedSame } }
+        excludedApplications.sort { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        excludedIDs = Set(excludedApplications.map { $0.lowercased() })
+        defaults.set(excludedApplications, forKey: Self.exclusionsKey)
+        observed = board.changeCount
+    }
+
+    private func excluded(_ id: String?) -> Bool {
+        id.map { excludedIDs.contains($0.lowercased()) } ?? false
+    }
+
+    func foregroundChanged(to id: String?) {
+        if excluded(previousForeground) || excluded(id) { observed = board.changeCount }
+        previousForeground = id
+    }
+
+    private func permitsCapture(_ items: [NSPasteboardItem]) -> Bool {
+        guard !excludedIDs.isEmpty else { return true }
+        let current = foreground()
+        guard !excluded(current) else { return false }
+        return items.allSatisfy { item in
+            guard item.types.contains(Self.sourceType) else { return current != nil }
+            guard let source = item.string(forType: Self.sourceType), !source.isEmpty else { return false }
+            return !excluded(source)
+        }
+    }
+
     func start() {
         guard !active else { return }
         observed = board.changeCount
+        previousForeground = foreground()
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            self?.foregroundChanged(to: app?.bundleIdentifier)
+        }
         timer = Timer.scheduledTimer(withTimeInterval: Self.interval, repeats: true) { [weak self] _ in self?.capture() }
     }
 
     func stop() {
         timer?.invalidate()
         timer = nil
+        if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
+        activationObserver = nil
+        previousForeground = nil
     }
+
+    deinit { stop() }
 
     func capture() {
         let version = board.changeCount
         guard version != observed else { return }
         observed = version
-        guard let entry = ClipboardEntry(board: board), board.changeCount == version else { return }
+        guard let items = board.pasteboardItems, permitsCapture(items), board.changeCount == version,
+              let entry = ClipboardEntry(items: items), board.changeCount == version else { return }
         var next = entries
         var newest = entry
         if let index = next.firstIndex(where: { $0.items == entry.items }) {
