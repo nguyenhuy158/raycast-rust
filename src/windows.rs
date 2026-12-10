@@ -22,6 +22,17 @@ pub enum WindowPlacement {
     TopRightQuarter,
     BottomLeftQuarter,
     BottomRightQuarter,
+    FirstThird,
+    CenterThird,
+    LastThird,
+    FirstTwoThirds,
+    LastTwoThirds,
+    TopLeftSixth,
+    TopCenterSixth,
+    TopRightSixth,
+    BottomLeftSixth,
+    BottomCenterSixth,
+    BottomRightSixth,
     Maximize,
     Center,
 }
@@ -79,17 +90,25 @@ pub fn window_frame(
     use WindowPlacement::*;
     let half_w = (area.width / 2.0).floor();
     let half_h = (area.height / 2.0).floor();
+    let third = (area.width / 3.0).floor();
+    let two_thirds = (area.width * (2.0 / 3.0)).floor();
+    let (left, right) = match placement {
+        LeftHalf | TopLeftQuarter | BottomLeftQuarter => (0.0, half_w),
+        RightHalf | TopRightQuarter | BottomRightQuarter => (half_w, area.width),
+        FirstThird | TopLeftSixth | BottomLeftSixth => (0.0, third),
+        CenterThird | TopCenterSixth | BottomCenterSixth => (third, two_thirds),
+        LastThird | TopRightSixth | BottomRightSixth => (two_thirds, area.width),
+        FirstTwoThirds => (0.0, two_thirds),
+        LastTwoThirds => (third, area.width),
+        _ => (0.0, area.width),
+    };
+    target.x += left;
+    target.width = right - left;
     match placement {
-        LeftHalf | TopLeftQuarter | BottomLeftQuarter => target.width = half_w,
-        RightHalf | TopRightQuarter | BottomRightQuarter => {
-            target.x += half_w;
-            target.width -= half_w;
-        }
-        _ => {}
-    }
-    match placement {
-        TopHalf | TopLeftQuarter | TopRightQuarter => target.height = half_h,
-        BottomHalf | BottomLeftQuarter | BottomRightQuarter => {
+        TopHalf | TopLeftQuarter | TopRightQuarter | TopLeftSixth | TopCenterSixth
+        | TopRightSixth => target.height = half_h,
+        BottomHalf | BottomLeftQuarter | BottomRightQuarter | BottomLeftSixth
+        | BottomCenterSixth | BottomRightSixth => {
             target.y += half_h;
             target.height -= half_h;
         }
@@ -141,6 +160,41 @@ mod tests {
             (
                 WindowPlacement::BottomRightQuarter,
                 rect(-600., 295., 600., 476.),
+            ),
+            (WindowPlacement::FirstThird, rect(-1199., -180., 399., 951.)),
+            (WindowPlacement::CenterThird, rect(-800., -180., 400., 951.)),
+            (WindowPlacement::LastThird, rect(-400., -180., 400., 951.)),
+            (
+                WindowPlacement::FirstTwoThirds,
+                rect(-1199., -180., 799., 951.),
+            ),
+            (
+                WindowPlacement::LastTwoThirds,
+                rect(-800., -180., 800., 951.),
+            ),
+            (
+                WindowPlacement::TopLeftSixth,
+                rect(-1199., -180., 399., 475.),
+            ),
+            (
+                WindowPlacement::TopCenterSixth,
+                rect(-800., -180., 400., 475.),
+            ),
+            (
+                WindowPlacement::TopRightSixth,
+                rect(-400., -180., 400., 475.),
+            ),
+            (
+                WindowPlacement::BottomLeftSixth,
+                rect(-1199., 295., 399., 476.),
+            ),
+            (
+                WindowPlacement::BottomCenterSixth,
+                rect(-800., 295., 400., 476.),
+            ),
+            (
+                WindowPlacement::BottomRightSixth,
+                rect(-400., 295., 400., 476.),
             ),
             (WindowPlacement::Center, rect(-950., 75., 700., 440.)),
             (WindowPlacement::Maximize, work),
