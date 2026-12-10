@@ -89,3 +89,19 @@ agenda.create(readOnly) { error in precondition(error != nil); finished = true }
 waitUntil { finished }
 precondition(backend.drafts.count == 1)
 print("Calendar opt-in, writable targets, draft validation, synthetic save and persisted subset/all/none passed")
+
+precondition(agenda.reminder(at: start) == nil)
+agenda.remindersEnabled = true
+precondition(agenda.reminder(at: start.addingTimeInterval(-601)) == nil)
+precondition(agenda.reminder(at: start.addingTimeInterval(-600))?.id == "fixture")
+precondition(agenda.reminder(at: start.addingTimeInterval(600))?.id == "fixture")
+precondition(agenda.reminder(at: start.addingTimeInterval(601)) == nil)
+agenda.select([])
+waitUntil { !agenda.fetching }
+precondition(agenda.reminder(at: start) == nil)
+agenda.select(nil)
+waitUntil { !agenda.fetching }
+precondition(Schedule(defaults: settings, source: backend).remindersEnabled)
+agenda.disable()
+precondition(!agenda.remindersEnabled && agenda.reminder(at: start) == nil)
+print("Root reminder consent, ten-minute lead and grace boundaries, selection and privacy reset passed")
