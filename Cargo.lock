@@ -405,6 +405,8 @@ dependencies = [
  "emojis",
  "fend-core",
  "meval",
+ "serde",
+ "serde_json",
  "uniffi",
 ]
 
