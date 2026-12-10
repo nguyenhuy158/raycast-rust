@@ -1391,7 +1391,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             icon = nil
         case .importSnippets:
             title = Snippet.importTitle
-            icon = NSImage(systemSymbolName: "square.and.arrow.down", accessibilityDescription: nil)
+            icon = NSImage(systemSymbolName: "list.bullet.rectangle.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.white, .systemRed]))
             type = "Command"
         case .createSnippet, .searchSnippets:
             if case .createSnippet = matches[row] { title = Snippet.createTitle } else { title = Snippet.searchTitle }
