@@ -8,7 +8,7 @@ Use the installed Raycast reference and the released Rust app with the same quer
 
 ## Early port priorities
 
-Clipboard History is in progress in v0.4.0. The floating Markdown note workflow is available in v0.5.0. Quicklinks in v0.7.0 includes five web searches and saved website or folder shortcuts with an optional application. Emoji Picker in v0.8.0 searches names and shortcodes. Direct insertion requires Accessibility permission. Calculator and Snippets are pending. The order follows [Umino’s daily Raycast workflows](https://note.com/taraco_mom/n/n025eea326427?hl=en).
+Clipboard History is in progress in v0.4.0. The floating Markdown note workflow is available in v0.5.0. Quicklinks in v0.7.0 includes five web searches and saved website or folder shortcuts with an optional application. Emoji Picker in v0.8.0 searches names and shortcodes. Direct insertion requires Accessibility permission. Calculator handles arithmetic and dated currency rates. The order follows [Umino’s daily Raycast workflows](https://note.com/taraco_mom/n/n025eea326427?hl=en).
 
 | Priority | Feature | Acceptance scenario on macOS |
 | --- | --- | --- |
@@ -16,7 +16,7 @@ Clipboard History is in progress in v0.4.0. The floating Markdown note workflow 
 | 2 | Raycast Notes (floating Markdown verified) | Open a floating note over another app and enter Markdown headings and lists. |
 | 3 | Quicklinks (search templates and saved destinations) | Enter a search term for YouTube, Google, Maps, Amazon or Rakuten. Open a saved Canva project in a browser and an Obsidian vault folder in VS Code. |
 | 4 | Emoji Picker (search and copy verified) | Search by name or meaning and insert the chosen emoji into the active text field. |
-| 5 | Calculator | Evaluate an expression and convert USD to JPY inside the launcher. Press Return to copy the result. |
+| 5 | Calculator (arithmetic, currency and copy) | Evaluate an expression and convert USD to JPY inside the launcher. Press Return to copy the result. |
 | 6 | Snippets | Expand a keyword into saved text or today’s date. For example, typing `td` on January 21, 2026 inserts `20260121_`. |
 
 ## Core Features
@@ -31,7 +31,7 @@ The 13 features below follow the [Raycast homepage footer](https://www.raycast.c
 - [ ] [Snippets](https://www.raycast.com/core-features/snippets)
 - [ ] [File Search](https://www.raycast.com/core-features/file-search)
 - [ ] [Quicklinks](https://www.raycast.com/core-features/quicklinks)
-- [ ] [Calculator](https://www.raycast.com/core-features/calculator)
+- [ ] [Calculator](https://www.raycast.com/core-features/calculator) — arithmetic and currency conversions are available in root search. Dated reference rates are cached for offline use. Time, calendar and physical unit conversions remain open.
 - [ ] [Calendar](https://www.raycast.com/core-features/calendar)
 - [ ] [System](https://www.raycast.com/core-features/system)
 - [ ] [Emoji Picker](https://www.raycast.com/core-features/emoji-picker)
