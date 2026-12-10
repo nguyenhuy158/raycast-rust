@@ -72,7 +72,8 @@ Unchecked items are missing in the port.
 Unchecked items are missing in the port.
 
 - [ ] [Translation](https://manual.raycast.com/translate)
-- [ ] [Screenshot tools](https://manual.raycast.com/screenshots)
+- [x] [Search Screenshots and Paste Latest Screenshot](https://manual.raycast.com/screenshots) — browse local screenshot images from Desktop and the macOS screenshot folder, combine `name:`, `text:` and `date:` filters, preview with Quick Look, copy recognized text or paste the selected or newest image. Text is recognized on demand by Vision and cached in memory.
+- [ ] Additional screenshot tools — screen recordings, user-configured scopes, pins, cloud downloads and retention settings remain open.
 - [ ] [Extension Store and runtime](https://manual.raycast.com/extensions)
 
 ## Power features

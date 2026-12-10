@@ -37,6 +37,7 @@ private enum SearchResult {
     case systemCommand(SystemCommand)
     case windowCommand(WindowCommand)
     case scheduleCommand, calendarEnable, calendarSettings, calendarEvent(ScheduleEvent)
+    case screenshotSearch, screenshotLatest
     case fileCommand, file(FoundFile)
     case calculation(CalculatorAnswer)
     case queryHeading(String)
@@ -96,6 +97,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private let snippetLibrary = SnippetLibrary()
     private lazy var snippetExpansion = SnippetExpansion(snippetLibrary)
     private let fileSearch = FileSearch()
+    private lazy var screenshotStore = ScreenshotStore()
+    private var screenshotPicker: ScreenshotPicker?
+    private var screenshotRequest: UUID?
     private let schedule = Schedule()
     private var browsingSchedule = false
     private var browsingFiles = false
@@ -296,6 +300,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     private func show() {
+        closeScreenshotSearch()
         panel.filePreview.close(returnToSearch: false)
         if let front = NSWorkspace.shared.frontmostApplication, front != .current { pasteTarget = front }
         snippetEditor?.removeFromSuperview()
@@ -317,6 +322,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     private func dismiss() {
+        closeScreenshotSearch()
         panel.filePreview.close(returnToSearch: false)
         browsingSchedule = false
         schedule.clear()
@@ -327,7 +333,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         NSApp.hide(nil)
     }
 
-    func controlTextDidChange(_ notification: Notification) { refresh() }
+    func controlTextDidChange(_ notification: Notification) { screenshotRequest = nil; refresh() }
 
     private func refresh() {
         panel.filePreview.close(returnToSearch: false)
@@ -421,6 +427,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             if query.isEmpty { matches.append(contentsOf: windows) } else { matches.insert(contentsOf: windows, at: 0) }
             if query.isEmpty { matches.append(.scheduleCommand) }
             else if (Schedule.title + " Calendar").localizedCaseInsensitiveContains(query) { matches.insert(.scheduleCommand, at: 0) }
+            for (title, result) in [(ScreenshotStore.searchTitle, SearchResult.screenshotSearch), (ScreenshotStore.latestTitle, .screenshotLatest)]
+                where query.isEmpty || title.localizedCaseInsensitiveContains(query) {
+                if query.isEmpty { matches.append(result) } else { matches.insert(result, at: 0) }
+            }
             if query.isEmpty { matches.append(.fileCommand) }
             else if QueryAction.files.rawValue.localizedCaseInsensitiveContains(query) { matches.insert(.fileCommand, at: 0) }
             if query.isEmpty { matches.append(.emojiCommand) }
@@ -546,7 +556,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .calendarSettings: openButton.title = "Open Settings  ↵"
         case .scheduleCommand: openButton.title = "Open Command  ↵"
         case .noteDocument: openButton.title = "Open Note  ↵"
-        case .fileCommand: openButton.title = "Open Command  ↵"
+        case .screenshotSearch, .screenshotLatest, .fileCommand: openButton.title = "Open Command  ↵"
         case let .file(file):
             openButton.title = "Open  ↵"
             footer.stringValue = (file.url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
@@ -596,6 +606,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     private func handleKey(_ key: Int) -> Bool {
+        if let picker = screenshotPicker {
+            if key == kVK_Escape { show(); return true }
+            return picker.handle(key, modifiers: NSApp.currentEvent?.modifierFlags ?? [])
+        }
         if key == kVK_ANSI_Comma, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
             showSettings()
             return true
@@ -1120,6 +1134,82 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         dismiss()
     }
 
+    private func closeScreenshotSearch() {
+        screenshotRequest = nil
+        screenshotPicker?.stop()
+        screenshotPicker = nil
+    }
+
+    private func openScreenshotSearch() {
+        guard let parent = panel.contentView else { return }
+        closeScreenshotSearch()
+        let picker = ScreenshotPicker(store: screenshotStore, in: parent, canPaste: canInsert)
+        screenshotPicker = picker
+        picker.changed = { [weak self] capture, paste in self?.transferScreenshot(capture, paste: paste) }
+        picker.copyText = { [weak self, weak picker] capture in
+            guard let self else { return }
+            let store = self.screenshotStore
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Result { try store.text(capture) }
+                DispatchQueue.main.async {
+                    guard let picker, self.screenshotPicker === picker, picker.selected == capture else { return }
+                    do {
+                        let text = try result.get()
+                        guard !text.isEmpty else { picker.status.stringValue = "No text recognized"; return }
+                        NSPasteboard.general.clearContents()
+                        picker.status.stringValue = NSPasteboard.general.setString(text, forType: .string) ? "Text copied" : "Copy failed"
+                    } catch { picker.status.stringValue = error.localizedDescription }
+                }
+            }
+        }
+        picker.preview = { [weak self, weak picker] urls, selected in
+            self?.panel.filePreview.show(urls: urls, selected: selected) { chosen in
+                guard let picker else { return }
+                if let chosen, let index = picker.visible.firstIndex(where: { $0.url == chosen }) { picker.select(index) }
+                self?.panel.makeKeyAndOrderFront(nil)
+                self?.panel.makeFirstResponder(picker.grid)
+            }
+        }
+        panel.makeFirstResponder(picker.field)
+    }
+
+    private func pasteLatestScreenshot() {
+        let id = UUID()
+        screenshotRequest = id
+        let store = screenshotStore
+        footer.stringValue = "Finding latest screenshot…"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try store.list().first }
+            DispatchQueue.main.async {
+                guard self.screenshotRequest == id, self.panel.isVisible, case .screenshotLatest = self.selectedResult else { return }
+                do {
+                    guard let capture = try result.get() else { self.footer.stringValue = "No screenshots found"; return }
+                    self.transferScreenshot(capture, paste: true)
+                } catch { self.footer.stringValue = error.localizedDescription }
+            }
+        }
+    }
+
+    private func transferScreenshot(_ capture: ScreenCapture, paste: Bool) {
+        let id = UUID()
+        screenshotRequest = id
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try ScreenshotStore.png(capture) }
+            DispatchQueue.main.async {
+                guard self.screenshotRequest == id, self.panel.isVisible else { return }
+                let status = self.screenshotPicker?.status ?? self.footer
+                do {
+                    let data = try result.get()
+                    let item = NSPasteboardItem()
+                    guard item.setData(data, forType: .png) else { status.stringValue = "Copy failed"; return }
+                    NSPasteboard.general.clearContents()
+                    guard NSPasteboard.general.writeObjects([item]) else { status.stringValue = "Copy failed"; return }
+                    if paste && self.canInsert { self.pasteIntoTarget() } else { status.stringValue = "Screenshot copied" }
+                } catch { status.stringValue = error.localizedDescription }
+            }
+        }
+    }
+
     private func showFiles(_ term: String) {
         browsingFiles = true
         field.placeholderString = "Search files and folders…"
@@ -1182,6 +1272,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             else { dismiss() }
             return
         }
+        if case .screenshotSearch = selectedResult { openScreenshotSearch(); return }
+        if case .screenshotLatest = selectedResult { pasteLatestScreenshot(); return }
         if case .fileCommand = selectedResult { showFiles(""); return }
         if case let .file(file) = selectedResult {
             if NSWorkspace.shared.open(file.url) { dismiss() } else { footer.stringValue = "Could not open this file" }
@@ -1666,6 +1758,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             title = event.title
             type = event.time
             icon = NSImage(systemSymbolName: event.meeting == nil ? "calendar" : "video", accessibilityDescription: nil)
+        case .screenshotSearch, .screenshotLatest:
+            if case .screenshotSearch = matches[row] { title = ScreenshotStore.searchTitle } else { title = ScreenshotStore.latestTitle }
+            type = "Command"
+            icon = NSImage(systemSymbolName: "photo.on.rectangle", accessibilityDescription: nil)
         case .fileCommand:
             title = QueryAction.files.rawValue
             type = "Command"
