@@ -13,7 +13,7 @@ Clipboard History includes pins, grouped paste formats and on-device image text 
 | Priority | Feature | Acceptance scenario on macOS |
 | --- | --- | --- |
 | 1 | [Clipboard History (partial)](clipboard-history.md) | Retrieve and paste an older text, URL, file or image. Pin an image and find it again. |
-| 2 | Raycast Notes (floating Markdown verified) | Open a floating note over another app and enter Markdown headings and lists. |
+| 2 | Raycast Notes (floating Markdown library) | Create a note, write a heading and list, find another note by its content and switch to it. |
 | 3 | Quicklinks (search templates and saved destinations) | Enter a search term for YouTube, Google, Maps, Amazon or Rakuten. Open a saved Canva project in a browser and an Obsidian vault folder in VS Code. |
 | 4 | Emoji Picker (search and copy verified) | Search by name or meaning and insert the chosen emoji into the active text field. |
 | 5 | Calculator (arithmetic, currency, physical units and copy) | Evaluate an expression, convert USD to JPY and enter `10ft in m` inside the launcher. Press Return to copy the result. |
@@ -24,7 +24,7 @@ Clipboard History includes pins, grouped paste formats and on-device image text 
 The 13 features below follow the [Raycast homepage footer](https://www.raycast.com/). Clipboard History and Raycast Notes have partial coverage. Calculator covers inline calculations and conversions. Raycast MCP refers to the server that exposes Raycast tools to other clients.
 
 - [ ] [Raycast AI](https://www.raycast.com/core-features/ai)
-- [ ] [Raycast Notes](https://www.raycast.com/core-features/notes) — one persistent floating Markdown note with heading and list formatting.
+- [ ] [Raycast Notes](https://www.raycast.com/core-features/notes) — Create Note opens a new Markdown document. Search Notes filters titles and content. The floating editor supports switching with Browse Notes (Command–P), creating with Command–N, heading and list formatting, and reopening the last note. The original scratchpad remains in place. Daily notes, images, rich formatting, pinning and sync remain open.
 - [ ] [Raycast Focus](https://www.raycast.com/core-features/focus) — Start Focus Session accepts a goal and 1–1440 minutes or No Limit. The floating panel shows the countdown, supports early completion, and restores a live session after relaunch. Timed sessions use wall-clock time. App/site block and allow lists, reusable categories, pause on sleep, pause/resume, editing, and menu-bar controls remain open.
 - [ ] [Clipboard History](https://www.raycast.com/core-features/clipboard-history)
 - [ ] [Window Management](https://www.raycast.com/core-features/window-management) — root commands tile the focused window into halves or quarters, maximize it within the available desktop, center it or restore its last frame. Requires macOS Accessibility permission. Thirds, sixths, display and Space switching, custom layouts and configurable gaps remain open.
