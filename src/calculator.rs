@@ -125,7 +125,7 @@ fn compact_number(result: f64) -> Option<String> {
 }
 
 const CONVERSION_KEYWORDS: [&str; 2] = [" to ", " in "];
-const UNIT_SYMBOLS: &str = "°µμ/²³ ";
+const UNIT_SYMBOLS: &str = "°µμ²³ ";
 const CONVERSION_BUDGET: std::time::Duration = std::time::Duration::from_millis(12);
 
 struct ConversionDeadline(std::time::Instant);
@@ -152,6 +152,67 @@ fn engine_unit(unit: &str) -> &str {
     }
 }
 
+const UNIT_OPERATORS: [char; 3] = ['*', '·', '/'];
+const HEIGHT_FEET: [char; 2] = ['′', '\''];
+const HEIGHT_INCHES: [char; 2] = ['″', '"'];
+
+fn decimal_prefix(input: &str) -> Option<(&str, &str)> {
+    let end = input
+        .find(|c: char| !(c.is_ascii_digit() || "+-.".contains(c)))
+        .unwrap_or(input.len());
+    let (number, rest) = input.split_at(end);
+    number
+        .parse::<f64>()
+        .ok()?
+        .is_finite()
+        .then_some((number, rest.trim()))
+}
+
+fn unit_factor(input: &str) -> bool {
+    let (name, exponent) = input
+        .trim()
+        .split_once('^')
+        .map_or((input.trim(), None), |(name, exponent)| {
+            (name, Some(exponent))
+        });
+    name.contains(char::is_alphabetic)
+        && name
+            .chars()
+            .all(|c| c.is_alphabetic() || UNIT_SYMBOLS.contains(c))
+        && exponent.is_none_or(|power| power.parse::<i8>().is_ok())
+}
+
+fn valid_unit(input: &str) -> bool {
+    input.split(UNIT_OPERATORS).all(unit_factor)
+}
+
+fn height(input: &str) -> Option<String> {
+    let (feet, rest) = input.split_once(HEIGHT_FEET)?;
+    let inches = rest.trim().strip_suffix(HEIGHT_INCHES)?.trim();
+    let feet: u32 = feet.trim().parse().ok()?;
+    let (inches, tail) = decimal_prefix(inches)?;
+    (tail.is_empty() && !inches.starts_with('-')).then(|| format!("({feet} feet + {inches} inch)"))
+}
+
+fn conversion(expression: String, source: &str, destination: &str) -> Option<UnitConversion> {
+    let result = fend_core::evaluate_with_interrupt(
+        &expression.replace('·', "*"),
+        &mut fend_core::Context::new(),
+        &ConversionDeadline(std::time::Instant::now()),
+    )
+    .ok()?;
+    Some(UnitConversion {
+        answer: result.get_main_result().into(),
+        source: source.into(),
+        destination: destination.into(),
+    })
+}
+
+fn quantity(input: &str) -> Option<(String, &str)> {
+    let (number, unit) = decimal_prefix(input.trim())?;
+    valid_unit(unit).then(|| (format!("{number} {}", engine_unit(unit)), unit))
+}
+
 #[uniffi::export]
 pub fn convert_units(input: String) -> Option<UnitConversion> {
     let query = input.trim();
@@ -168,37 +229,28 @@ pub fn convert_units(input: String) -> Option<UnitConversion> {
                 .rfind(keyword)
                 .map(|offset| (offset, keyword.len()))
         })
-        .max()?;
-    let quantity = query[..split.0].trim();
-    let destination = query[split.0 + split.1..].trim();
-    let unit_start = quantity.find(|c: char| !(c.is_ascii_digit() || "+-.".contains(c)))?;
-    let number = &quantity[..unit_start];
-    let source = quantity[unit_start..].trim();
-    let valid_unit = |unit: &str| {
-        unit.contains(char::is_alphabetic)
-            && unit
-                .chars()
-                .all(|c| c.is_alphabetic() || UNIT_SYMBOLS.contains(c))
-    };
-    if !valid_unit(source) || !valid_unit(destination) || !number.parse::<f64>().ok()?.is_finite() {
-        return None;
+        .max();
+    if let Some((offset, length)) = split {
+        let raw = query[..offset].trim();
+        let destination = query[offset + length..].trim();
+        if !valid_unit(destination) {
+            return None;
+        }
+        let (value, source) = if let Some(value) = height(raw) {
+            (value, "Feet and Inches")
+        } else {
+            quantity(raw)?
+        };
+        return conversion(
+            format!("{value} to {}", engine_unit(destination)),
+            source,
+            destination,
+        );
     }
-    let expression = format!(
-        "{number} {} to {}",
-        engine_unit(source),
-        engine_unit(destination)
-    );
-    let result = fend_core::evaluate_with_interrupt(
-        &expression,
-        &mut fend_core::Context::new(),
-        &ConversionDeadline(std::time::Instant::now()),
-    )
-    .ok()?;
-    Some(UnitConversion {
-        answer: result.get_main_result().into(),
-        source: source.into(),
-        destination: destination.into(),
-    })
+    let (left, right) = query.split_once(['*', '·'])?;
+    let (left, _) = quantity(left)?;
+    let (right, _) = quantity(right)?;
+    conversion(format!("({left}) * ({right})"), "Product", "Compound unit")
 }
 
 #[cfg(test)]
@@ -230,6 +282,32 @@ mod tests {
             "1 kg to",
             "1; 5 kg in g",
             "1/0",
+        ] {
+            assert!(convert_units(query.into()).is_none(), "{query}");
+        }
+    }
+
+    #[test]
+    fn compound_units_and_heights() {
+        for (query, answer) in [
+            ("5 N in kg*m/s^2", "5 kg m / s^2"),
+            ("3 kg * 2 m", "6 kg m"),
+            ("6′2″ to m", "1.8796 m"),
+            ("6'2\" to cm", "187.96 cm"),
+        ] {
+            assert_eq!(
+                convert_units(query.into()).map(|c| c.answer),
+                Some(answer.into()),
+                "{query}"
+            );
+        }
+        for query in [
+            "1 kg in m^2",
+            "5 N in kg**m/s^2",
+            "6′two″ to m",
+            "3 kg *",
+            "3 kg * 2",
+            "6′-2″ to m",
         ] {
             assert!(convert_units(query.into()).is_none(), "{query}");
         }
