@@ -34,11 +34,6 @@ struct Snippet: Codable, Equatable {
         query.isEmpty || [name, keyword, body].contains { $0.localizedCaseInsensitiveContains(query) }
     }
 
-    func matchesSuffix(_ text: String) -> Bool {
-        guard !keyword.isEmpty, text.hasSuffix(keyword) else { return false }
-        guard let previous = text.dropLast(keyword.count).last else { return true }
-        return !previous.isLetter && !previous.isNumber && previous != "_"
-    }
 }
 
 final class SnippetLibrary {
@@ -154,8 +149,8 @@ final class SnippetExpansion {
         let prefixUnits = 2
         let length = min(caret.location, longest + prefixUnits)
         let range = CFRange(location: caret.location - length, length: length)
-        guard let suffix = text(in: range, of: element), let snippet = candidates.filter({ $0.matchesSuffix(suffix) })
-            .max(by: { $0.keyword.utf16.count < $1.keyword.utf16.count }) else { return }
+        guard let suffix = text(in: range, of: element), let matched = matchSnippetKeyword(suffix: suffix, keywords: candidates.map(\.keyword)),
+              let snippet = candidates.first(where: { $0.keyword == matched }) else { return }
         let rendered = snippet.render()
         guard NSWorkspace.shared.frontmostApplication == app, let current = attribute(focus, of: application),
               CFEqual(current, element), let latest = selection(of: element),
