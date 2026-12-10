@@ -101,6 +101,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private var screenshotPicker: ScreenshotPicker?
     private var screenshotRequest: UUID?
     private let schedule = Schedule()
+    private lazy var calendarMenu = CalendarMenu(schedule: schedule) { [weak self] in
+        self?.show()
+        self?.openSchedule(create: false)
+    }
     private lazy var eventEditor = CalendarEventEditor(schedule: schedule)
     private var wantsCalendarEditor = false
     private var browsingSchedule = false
@@ -167,7 +171,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             UserDefaults.standard.set(false, forKey: SnippetLibrary.expansionKey)
         }
         schedule.changed = { [weak self] in
-            guard let self, self.browsingSchedule else { return }
+            guard let self else { return }
+            self.calendarMenu.update()
+            guard self.browsingSchedule else { return }
             self.refresh()
             if self.wantsCalendarEditor, !self.schedule.fetching, self.schedule.access == .available {
                 self.wantsCalendarEditor = false
@@ -175,6 +181,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
         }
         configureContent()
+        calendarMenu.start()
         panel.center()
         shortcutHint = launcherShortcut.start()
         commandKeys.start()
@@ -297,6 +304,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     func applicationWillTerminate(_ notification: Notification) {
         snippetExpansion.stop()
+        calendarMenu.stop()
         commandKeys.stop()
         launcherShortcut.stop()
     }
@@ -319,7 +327,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         fileSearch.cancel()
         wantsCalendarEditor = false
         browsingSchedule = false
-        schedule.clear()
+        if !calendarMenu.showing { schedule.clear() }
         clearNoteSearch()
         browsingFiles = false
         browsingSnippets = false
@@ -338,7 +346,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         panel.filePreview.close(returnToSearch: false)
         wantsCalendarEditor = false
         browsingSchedule = false
-        schedule.clear()
+        if !calendarMenu.showing { schedule.clear() }
         closeActions()
         clearNoteSearch()
         fileSearch.cancel()
@@ -878,6 +886,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             if schedule.access == .available {
                 items.append((Schedule.createTitle, #selector(showCalendarEditor)))
                 items.append((Schedule.selectTitle, #selector(chooseCalendars)))
+                items.append((calendarMenu.enabled ? CalendarMenu.hideTitle : CalendarMenu.showTitle, #selector(toggleCalendarMenu)))
             }
             items.append(("Refresh Schedule", #selector(refreshSchedule)))
             if schedule.enabled { items.append(("Disable Calendar Access", #selector(disableSchedule))) }
@@ -1312,7 +1321,12 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     @objc private func showCalendarEditor() { eventEditor.show(in: panel) }
     @objc private func chooseCalendars() { CalendarForms.choose(in: panel, schedule: schedule) }
     @objc private func refreshSchedule() { schedule.reload() }
-    @objc private func disableSchedule() { wantsCalendarEditor = false; schedule.disable() }
+    @objc private func disableSchedule() {
+        wantsCalendarEditor = false
+        calendarMenu.setEnabled(false)
+        schedule.disable()
+    }
+    @objc private func toggleCalendarMenu() { calendarMenu.setEnabled(!calendarMenu.enabled) }
 
     @objc private func joinSelectedEvent() {
         guard schedule.access == .available, case let .calendarEvent(event) = selectedResult,
