@@ -62,7 +62,7 @@ See the [MVP acceptance checklist](mvp.md) for runtime evidence.
 Unchecked items are missing in the port.
 
 - [ ] [Custom aliases and per-command shortcuts](https://manual.raycast.com/command-aliases-and-hotkeys)
-- [ ] [Settings UI](https://manual.raycast.com/settings)
+- [ ] [Settings UI](https://manual.raycast.com/settings) — open Settings with Command–comma or from root search. Record a global launcher hotkey or restore Control–Option–Space. Per-command shortcuts and additional settings remain open.
 - [ ] [Import and export preferences](https://manual.raycast.com/import-export)
 - [ ] [Navigation commands](https://manual.raycast.com/navigation)
 
