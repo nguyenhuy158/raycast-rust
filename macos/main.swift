@@ -60,6 +60,7 @@ private enum SearchResult {
 private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
     private let builtInLinks = searchLinks().map { Quicklink(name: $0.name, target: $0.template, application: nil) }
     private var favorites = Favorites()
+    private var aliases = CommandAliases()
     private var quicklinkCache = QuicklinkCache()
     private var savedLinks: [Quicklink] {
         get throws {
@@ -466,6 +467,19 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             } else if let answer = CalculatorAnswer.arithmetic(query) {
                 matches.insert(.calculation(answer), at: 0)
             }
+            let ranked = aliases.matching(query).compactMap(resolveCommand)
+            if !ranked.isEmpty {
+                let ids = Set(ranked.compactMap(favoriteID))
+                let apps = Set(ranked.compactMap { result -> UInt64? in
+                    if case let .application(index) = result { return index }
+                    return nil
+                })
+                matches.removeAll { result in
+                    if case let .application(index) = result { return apps.contains(index) }
+                    return favoriteID(result).map(ids.contains) ?? false
+                }
+                matches.insert(contentsOf: ranked, at: 0)
+            }
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 matches.append(.queryHeading("Use “" + query + "” with…"))
                 matches.append(contentsOf: QueryAction.allCases.filter { $0 != .files || !QueryAction.files.rawValue.localizedCaseInsensitiveContains(query) }.map(SearchResult.queryAction))
@@ -695,8 +709,63 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .createSnippet: return .createSnippet
         case .searchSnippets(""): return .searchSnippets
         case .focusCommand: return .focus
+        case .settingsCommand: return .settings
+        case .quickAICommand: return .quickAI
+        case .createNote: return .createNote
+        case .searchNotes: return .searchNotes
+        case let .sequence(command): return .sequence(command.rawValue)
         case .notesCommand: return .notes
         default: return nil
+        }
+    }
+
+    private func resolveCommand(_ id: FavoriteID) -> SearchResult? {
+        switch id {
+        case let .application(path): return catalog.applicationIndex(path: path).map(SearchResult.application)
+        case let .window(name): return WindowCommand(rawValue: name).map(SearchResult.windowCommand)
+        case let .system(name): return SystemCommand(rawValue: name).map(SearchResult.systemCommand)
+        case let .sequence(name): return SequenceCommand(rawValue: name).map(SearchResult.sequence)
+        case let .quicklinkTransfer(name): return QuicklinkTransfer(rawValue: name).map(SearchResult.quicklinkTransfer)
+        case let .quicklink(name, target, app):
+            let links = builtInLinks + ((try? savedLinks) ?? [])
+            return links.first { $0.name == name && $0.target == target && $0.application == app }.map(SearchResult.quicklink)
+        case let .snippet(id): return snippetLibrary.items.first { $0.id == id }.map(SearchResult.snippet)
+        case .settings: return .settingsCommand
+        case .quickAI: return .quickAICommand
+        case .mySchedule: return .scheduleCommand
+        case .searchFiles: return .fileCommand
+        case .emojiPicker: return .emojiCommand
+        case .clipboardHistory: return .clipboardCommand
+        case .createQuicklink: return .createQuicklink
+        case .createSnippet: return .createSnippet
+        case .importSnippets: return .importSnippets
+        case .searchSnippets: return .searchSnippets("")
+        case .focus: return .focusCommand
+        case .notes: return .notesCommand
+        case .createNote: return .createNote
+        case .searchNotes: return .searchNotes
+        }
+    }
+
+    @objc private func editAlias() {
+        guard let id = selectedResult.flatMap(favoriteID) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Set Alias"
+        alert.informativeText = "Use this keyword in root search. Clear it to remove the alias."
+        let input = NSTextField(string: aliases.values[id] ?? "")
+        input.frame.size.width = Layout.size.width / 2
+        input.placeholderString = "Add Alias"
+        alert.accessoryView = input
+        alert.window.initialFirstResponder = input
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: panel) { [weak self] response in
+            guard let self, response == .alertFirstButtonReturn else { return }
+            do {
+                try self.aliases.set(input.stringValue, for: id)
+                self.refresh()
+                if let row = self.matches.firstIndex(where: { self.favoriteID($0) == id }) { self.select(row) }
+            } catch { self.footer.stringValue = error.localizedDescription }
         }
     }
 
@@ -812,6 +881,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
         }
         if let id = selectedResult.flatMap(favoriteID) {
+            menu.addItem(withTitle: aliases.values[id] == nil ? "Set Alias…" : "Edit Alias…", action: #selector(editAlias), keyEquivalent: "").target = self
             let title = favorites.ids.contains(id) ? Favorites.removeTitle : Favorites.addTitle
             let item = menu.addItem(withTitle: title, action: #selector(toggleFavorite), keyEquivalent: Favorites.shortcut)
             item.keyEquivalentModifierMask = [.command, .shift]
@@ -823,7 +893,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             let keys: [Selector: String] = [#selector(copyEntry): "\r", #selector(renameEntry): "e", #selector(pinEntry): ".", #selector(deleteEntry): "x"]
             for item in menu.items { if let action = item.action, let key = keys[action] { item.keyEquivalent = key } }
         }
-        let cell = table.selectedRow >= 0 ? table.view(atColumn: 0, row: table.selectedRow, makeIfNecessary: false) as? NSTableCellView : nil
+        let cell = table.selectedRow >= 0 ? table.view(atColumn: 0, row: table.selectedRow, makeIfNecessary: true) as? NSTableCellView : nil
         let context = cell?.textField?.stringValue ?? section.stringValue
         actionPanel = ActionPanel(items: menu.items, title: context, in: container, above: Layout.footerHeight) { [weak self] item in
             guard let self else { return }
@@ -1697,6 +1767,13 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             cell.textField?.attributedStringValue = display
         } else {
             cell.textField?.stringValue = title
+        }
+        if !aliases.values.isEmpty, let alias = favoriteID(matches[row]).flatMap({ aliases.values[$0] }), let label = cell.textField {
+            let display = NSMutableAttributedString(attributedString: label.attributedStringValue)
+            display.append(NSAttributedString(string: "  "))
+            display.append(NSAttributedString(string: alias.replacingOccurrences(of: " ", with: "␣"),
+                attributes: [.backgroundColor: NSColor.quaternaryLabelColor, .foregroundColor: NSColor.labelColor]))
+            label.attributedStringValue = display
         }
         (cell.subviews.first { $0.identifier == Layout.cellID } as? NSTextField)?.stringValue = type
         cell.imageView?.image = icon

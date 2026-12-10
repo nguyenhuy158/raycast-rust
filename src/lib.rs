@@ -49,6 +49,13 @@ impl Catalog {
             .collect()
     }
 
+    pub fn application_index(&self, path: String) -> Option<u64> {
+        self.apps
+            .iter()
+            .position(|app| app.path == std::path::Path::new(&path))
+            .map(|index| index as u64)
+    }
+
     pub fn application(&self, index: u64) -> Option<Application> {
         let app = self.apps.get(usize::try_from(index).ok()?)?;
         Some(Application {
