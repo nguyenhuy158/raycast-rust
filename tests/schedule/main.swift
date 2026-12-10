@@ -23,3 +23,69 @@ precondition(parts.scheme == "ical" && parts.host == "ekevent")
 precondition(parts.percentEncodedPath == "/20260130T091500Z/sample%2Fab%3Ftoken%23fragment")
 precondition(parts.queryItems?.count == 2)
 print("Calendar consent states, supported meeting URLs, notes extraction and encoded event occurrence passed")
+
+final class FixtureSource: ScheduleSource {
+    var status: EKAuthorizationStatus { if #available(macOS 14, *) { return .fullAccess }; return .authorized }
+    var reads = 0
+    var drafts: [ScheduleDraft] = []
+    func request(_ completion: @escaping (Bool, Error?) -> Void) { fatalError("No permission prompt in fixtures") }
+    func calendars() -> [ScheduleCalendar] {
+        [ScheduleCalendar(id: "team", name: "Team fixture", writable: true, preferred: true),
+         ScheduleCalendar(id: "holidays", name: "Holiday fixture", writable: false, preferred: false)]
+    }
+    func events(from: Date, until: Date, selected: Set<String>?) -> [ScheduleEvent] {
+        reads += 1
+        return drafts.filter { selected?.contains($0.calendarID) != false }.map {
+            ScheduleEvent(id: "fixture", title: $0.title, start: $0.start, end: $0.end, allDay: false, meeting: $0.meeting)
+        }
+    }
+    func create(_ draft: ScheduleDraft) throws {
+        guard calendars().contains(where: { $0.id == draft.calendarID && $0.writable }) else { throw ScheduleError.calendar }
+        drafts.append(draft)
+    }
+}
+
+func waitUntil(_ condition: () -> Bool) {
+    let deadline = Date().addingTimeInterval(3)
+    while !condition() && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+    precondition(condition())
+}
+let suite = UUID().uuidString
+let settings = UserDefaults(suiteName: suite)!
+defer { settings.removePersistentDomain(forName: suite) }
+let backend = FixtureSource()
+let agenda = Schedule(defaults: settings, source: backend)
+let draft = try ScheduleDraft(title: "  Trial  ", start: start, end: start.addingTimeInterval(900), calendarID: "team", link: meet.absoluteString)
+precondition(draft.title == "Trial" && draft.meeting == meet)
+precondition((try? ScheduleDraft(title: " ", start: start, end: start, calendarID: "team", link: "")) == nil)
+precondition((try? ScheduleDraft(title: "Title", start: start, end: start, calendarID: "team", link: "")) == nil)
+precondition((try? ScheduleDraft(title: "Title", start: start, end: start.addingTimeInterval(20), calendarID: "team", link: "https://other.test")) == nil)
+var finished = false
+agenda.reload()
+agenda.create(draft) { error in precondition(error != nil); finished = true }
+waitUntil { finished }
+precondition(backend.drafts.isEmpty && backend.reads == 0)
+agenda.enable()
+waitUntil { !agenda.fetching }
+precondition(agenda.calendars.filter(\.writable).map(\.id) == ["team"])
+finished = false
+agenda.create(draft) { error in precondition(error == nil); finished = true }
+waitUntil { finished }
+agenda.reload()
+waitUntil { !agenda.fetching }
+precondition(agenda.matches("Trial").count == 1 && backend.drafts.count == 1)
+agenda.select([])
+waitUntil { !agenda.fetching }
+precondition(agenda.matches("").isEmpty && Schedule(defaults: settings, source: backend).selected == [])
+agenda.select(["team"])
+waitUntil { !agenda.fetching }
+precondition(agenda.matches("").count == 1)
+agenda.select(nil)
+waitUntil { !agenda.fetching }
+precondition(agenda.selected == nil)
+let readOnly = try ScheduleDraft(title: "Rejected", start: start, end: start.addingTimeInterval(900), calendarID: "holidays", link: "")
+finished = false
+agenda.create(readOnly) { error in precondition(error != nil); finished = true }
+waitUntil { finished }
+precondition(backend.drafts.count == 1)
+print("Calendar opt-in, writable targets, draft validation, synthetic save and persisted subset/all/none passed")
