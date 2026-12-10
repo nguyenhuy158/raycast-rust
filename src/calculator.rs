@@ -32,6 +32,73 @@ pub fn parse_currency(input: String) -> Option<CurrencyQuery> {
     })
 }
 
+const PERCENT_SCALE: f64 = 100.0;
+const CURRENCY_SYMBOLS: [char; 5] = ['$', '€', '£', '¥', '₹'];
+
+#[derive(uniffi::Record)]
+pub struct PercentageAnswer {
+    pub answer: String,
+    pub operation: String,
+}
+
+#[uniffi::export]
+pub fn calculate_percentage(input: String) -> Option<PercentageAnswer> {
+    if input.len() > MAX_EXPRESSION || !input.contains('%') {
+        return None;
+    }
+    let lower = input.to_ascii_lowercase();
+    let (rate, words) = lower.trim().split_once('%')?;
+    let rate = rate.trim().parse::<f64>().ok()? / PERCENT_SCALE;
+    if !rate.is_finite() {
+        return None;
+    }
+    let words: Vec<_> = words.split_whitespace().collect();
+    let (words, people) = match words.as_slice() {
+        [prefix @ .., "split", count] => {
+            (prefix, count.parse::<std::num::NonZeroU32>().ok()?.get())
+        }
+        other => (other, 1),
+    };
+    let (label, factor, amount) = match words {
+        ["of", amount] => ("Percentage", rate, *amount),
+        ["off", amount] => ("Discount", 1.0 - rate, *amount),
+        ["tip", "on", amount] => ("Total with tip", 1.0 + rate, *amount),
+        ["vat", "in", amount] => ("Included VAT", rate / (1.0 + rate), *amount),
+        ["decrease", "from", amount] => ("Decrease", 1.0 - rate, *amount),
+        ["increase", "from", amount] => ("Increase", 1.0 + rate, *amount),
+        _ => return None,
+    };
+    let symbol = amount
+        .chars()
+        .next()
+        .filter(|c| CURRENCY_SYMBOLS.contains(c));
+    let value = symbol
+        .and_then(|c| amount.strip_prefix(c))
+        .unwrap_or(amount);
+    let total = value.parse::<f64>().ok()? * factor / f64::from(people);
+    if !total.is_finite() {
+        return None;
+    }
+    let answer = match symbol {
+        Some(symbol) => {
+            let sign = if total.is_sign_negative() { "-" } else { "" };
+            let value = total.abs();
+            if symbol == '¥' {
+                format!("{sign}{symbol}{value:.0}")
+            } else {
+                format!("{sign}{symbol}{value:.2}")
+            }
+        }
+        None => compact_number(total)?,
+    };
+    let operation = if people > 1 {
+        format!("{label} per person")
+    } else {
+        label.to_owned()
+    };
+    Some(PercentageAnswer { answer, operation })
+}
+
 #[uniffi::export]
 pub fn calculate(input: String) -> Option<String> {
     let expression = input.trim();
@@ -42,6 +109,10 @@ pub fn calculate(input: String) -> Option<String> {
         return None;
     }
     let result = meval::eval_str(expression).ok()?;
+    compact_number(result)
+}
+
+fn compact_number(result: f64) -> Option<String> {
     if !result.is_finite() {
         return None;
     }
@@ -162,6 +233,32 @@ mod tests {
         ] {
             assert!(convert_units(query.into()).is_none(), "{query}");
         }
+    }
+
+    #[test]
+    fn money_and_percentages() {
+        for (query, answer) in [
+            ("20% off 80", "64"),
+            ("15% tip on $80", "$92.00"),
+            ("20% vat in 120", "20"),
+            ("25% off $60 split 3", "$15.00"),
+            ("15% decrease from 813", "691.05"),
+            ("10% OF 12", "1.2"),
+            ("10% increase from £20", "£22.00"),
+        ] {
+            assert_eq!(calculate_percentage(query.into()).unwrap().answer, answer);
+        }
+        for query in [
+            "10% tip $80",
+            "10% of 20 split 0",
+            "1% of $$10",
+            "-100% vat in 12",
+            "20% of NaN",
+            "5%2",
+        ] {
+            assert!(calculate_percentage(query.into()).is_none());
+        }
+        assert_eq!(calculate("5%2".into()).unwrap(), "1");
     }
 
     #[test]
