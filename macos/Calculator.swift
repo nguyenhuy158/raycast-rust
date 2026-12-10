@@ -50,6 +50,26 @@ struct CalculatorAnswer {
         return column
     }
 
+    private static let decimalPointPattern = #"(?<=\d)\.(?=\d)"#
+    private static let unitNames: [String: Unit] = [
+        "ft": UnitLength.feet, "m": UnitLength.meters, "cm": UnitLength.centimeters,
+        "mi": UnitLength.miles, "km": UnitLength.kilometers, "in": UnitLength.inches,
+        "g": UnitMass.grams, "kg": UnitMass.kilograms, "lb": UnitMass.pounds,
+        "°C": UnitTemperature.celsius, "°F": UnitTemperature.fahrenheit, "K": UnitTemperature.kelvin
+    ]
+
+    static func units(_ query: String, locale: Locale = .current) -> Self? {
+        guard let result = convertUnits(input: query) else { return nil }
+        let formatter = MeasurementFormatter()
+        formatter.locale = locale
+        formatter.unitStyle = .long
+        func caption(_ symbol: String) -> String {
+            unitNames[symbol].map { formatter.string(from: $0).capitalized } ?? symbol
+        }
+        let answer = result.answer.replacingOccurrences(of: decimalPointPattern, with: locale.decimalSeparator ?? ".", options: .regularExpression)
+        return Self(expression: query, answer: answer, operation: caption(result.source), detail: caption(result.destination))
+    }
+
     static func arithmetic(_ query: String) -> Self? {
         guard let answer = calculate(input: query) else { return nil }
         let formatter = NumberFormatter()

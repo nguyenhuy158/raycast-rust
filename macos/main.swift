@@ -306,7 +306,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             else if FloatingNote.title.localizedCaseInsensitiveContains(query) { matches.insert(.notesCommand, at: 0) }
             if query.isEmpty { matches.append(.clipboardCommand) }
             else if Self.clipboardTitle.localizedCaseInsensitiveContains(query) { matches.insert(.clipboardCommand, at: 0) }
-            if let conversion = parseCurrency(input: query) {
+            if let answer = CalculatorAnswer.units(query) {
+                matches.insert(.calculation(answer), at: 0)
+            } else if let conversion = parseCurrency(input: query) {
                 let evaluated = currency.evaluate(conversion) { [weak self] in
                     guard let self, self.panel.isVisible, !self.browsingHistory, !self.browsingEmoji,
                           parseCurrency(input: self.field.stringValue) != nil else { return }
