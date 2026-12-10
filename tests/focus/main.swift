@@ -46,3 +46,24 @@ precondition(targets.blocked(application: "com.google.Chrome", website: { "notex
 precondition(targets.blocked(application: "com.apple.TextEdit", website: { fatalError() }) == nil)
 precondition(!FocusTargets.validHost("https://test.example/path") && FocusTargets.validHost("news.example.test"))
 print("Custom duration, paused relaunch, sleep/wake, resumed expiry, exact app and browser-domain boundaries passed")
+
+precondition(store.start(goal: "Draft", minutes: 5))
+clock += 120
+store.pause(true)
+store.inMenuBar = true
+precondition(!store.edit(goal: " ", minutes: 10, targets: targets))
+precondition(!store.edit(goal: "Too short", minutes: 1, targets: targets))
+precondition(store.current?.goal == "Draft" && store.targets?.applications.isEmpty == true)
+precondition(store.edit(goal: "  Revised  ", minutes: 10, targets: targets))
+clock += 2000
+precondition(restored.current?.goal == "Revised" && restored.current?.minutes == 10)
+precondition(restored.current?.remainingSeconds == 480 && restored.current?.paused == true)
+precondition(restored.inMenuBar && restored.targets?.applications == targets.applications)
+restored.pause(false)
+clock += 3
+precondition(store.current?.remainingSeconds == 477)
+precondition(store.edit(goal: "Open-ended", minutes: nil, targets: targets))
+precondition(restored.current?.remainingSeconds == nil)
+restored.complete()
+precondition(!store.inMenuBar && !store.edit(goal: "Expired", minutes: 1, targets: targets))
+print("Focus edits preserve elapsed time, pause, goal, targets and restored menu placement")

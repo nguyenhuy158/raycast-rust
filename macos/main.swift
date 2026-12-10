@@ -51,7 +51,7 @@ private enum SearchResult {
     case quicklink(Quicklink)
     case emoji(EmojiMatch)
     case emojiCommand
-    case focusCommand, quickAICommand
+    case focusCommand, editFocusCommand, quickAICommand
     case settingsCommand
     case createNote, createDailyNote, searchNotes, noteDocument(NoteDocument)
     case notesCommand
@@ -188,7 +188,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         shortcutHint = launcherShortcut.start()
         commandKeys.start()
         if !commandKeys.unavailable.isEmpty, shortcutHint == nil { shortcutHint = "Some command hotkeys are unavailable. Open Settings to update them." }
-        if focusStore.current != nil { focus.show() } else { show() }
+        if focusStore.current != nil { focus.restorePresentation() } else { show() }
     }
 
     private func configureContent() {
@@ -503,6 +503,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             if query.isEmpty { matches.append(.settingsCommand) }
             else if LauncherSettings.title.localizedCaseInsensitiveContains(query) { matches.insert(.settingsCommand, at: 0) }
             let focusTitle = focusStore.current == nil ? FocusStore.startTitle : FocusStore.activeTitle
+            if focusStore.current != nil, query.isEmpty || FocusStore.editTitle.localizedCaseInsensitiveContains(query) { matches.insert(.editFocusCommand, at: 0) }
             if query.isEmpty { matches.append(.focusCommand) }
             else if focusTitle.localizedCaseInsensitiveContains(query) { matches.insert(.focusCommand, at: 0) }
             if query.isEmpty { matches.append(.quickAICommand) }
@@ -641,7 +642,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             footer.stringValue = (emojiGrid.pinned(item) ? "Pinned · " : "") + item.name
         case .application: openButton.title = "Open Application  ↵"
         case .quicklink: openButton.title = "Open Quicklink  ↵"
-        case .quickAICommand, .emojiCommand, .searchQuicklinks, .createQuicklink, .quicklinkTransfer, .notesCommand, .createNote, .createDailyNote, .searchNotes, .focusCommand, .settingsCommand, .sequence, .clipboardCommand: openButton.title = "Open Command  ↵"
+        case .quickAICommand, .emojiCommand, .searchQuicklinks, .createQuicklink, .quicklinkTransfer, .notesCommand, .createNote, .createDailyNote, .searchNotes, .focusCommand, .editFocusCommand, .settingsCommand, .sequence, .clipboardCommand: openButton.title = "Open Command  ↵"
         case .clip: openButton.title = "Paste Entry  ↵"
         case nil: openButton.title = browsingHistory && !history.active ? "Start Recording" : "Open"
         }
@@ -1524,6 +1525,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         if case .settingsCommand = selectedResult { showSettings(); return }
         if case .quickAICommand = selectedResult { panel.orderOut(nil); quickAI.open(""); return }
+        if case .editFocusCommand = selectedResult { panel.orderOut(nil); focus.edit(); return }
         if case .focusCommand = selectedResult { panel.orderOut(nil); focus.show(); return }
         if case .createDailyNote = selectedResult { panel.orderOut(nil); note.daily(); return }
         if case .createNote = selectedResult { panel.orderOut(nil); note.create(); return }
@@ -2071,8 +2073,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             title = LauncherSettings.title
             icon = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
             type = "Command"
-        case .focusCommand:
-            title = focusStore.current == nil ? FocusStore.startTitle : FocusStore.activeTitle
+        case .editFocusCommand, .focusCommand:
+            if case .editFocusCommand = matches[row] { title = FocusStore.editTitle }
+            else { title = focusStore.current == nil ? FocusStore.startTitle : FocusStore.activeTitle }
             icon = NSImage(systemSymbolName: "scope", accessibilityDescription: nil)
             type = "Command"
         case let .noteDocument(document):
