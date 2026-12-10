@@ -473,7 +473,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         let menu = NSMenu()
         let choices: [(String, Selector)]
         if browsingFiles {
-            choices = [("Open", #selector(openSelection)), ("Show in Finder", #selector(revealFile))]
+            choices = [("Open", #selector(openSelection)), (FileViewer.revealTitle(), #selector(revealFile))]
         } else if browsingSnippets {
             var items: [(String, Selector)] = []
             if case .snippet = selectedResult {
@@ -513,7 +513,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         } else if application(at: table.selectedRow) == nil {
             choices = [("Open Command", #selector(openSelection))]
         } else {
-            choices = [("Open Application", #selector(openSelection)), ("Show in Finder", #selector(revealSelection))]
+            choices = [("Open Application", #selector(openSelection)), (FileViewer.revealTitle(), #selector(revealSelection))]
         }
         for (title, action) in choices { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self }
         if browsingHistory {
