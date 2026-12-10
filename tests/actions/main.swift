@@ -26,12 +26,18 @@ func search(_ text: String) {
     panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: filter))
 }
 
+let fullHeight = card.frame.height
 search("cqc")
+panel.layoutSubtreeIfNeeded()
+let filteredHeight = card.frame.height
+precondition(filteredHeight < fullHeight && card.frame.minY >= 40)
 precondition(panel.handle(kVK_Return, modifiers: []) && chosen === items.last && chosen?.representedObject as? String == "qr")
 chosen = nil
 search("no matching command")
 precondition(panel.handle(kVK_Return, modifiers: []) && chosen == nil)
 search("")
+panel.layoutSubtreeIfNeeded()
+precondition(card.frame.height > filteredHeight && panel.bounds.contains(card.frame))
 precondition(panel.handle(kVK_DownArrow, modifiers: []))
 precondition(panel.handle(kVK_Return, modifiers: []) && chosen === items[1])
 closed = false

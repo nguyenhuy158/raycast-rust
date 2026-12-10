@@ -54,7 +54,7 @@ See the [MVP acceptance checklist](mvp.md) for runtime evidence.
 | Raycast feature | Available in the port | Remaining |
 | --- | --- | --- |
 | [Root search](https://manual.raycast.com/search-bar) | Favorites, apps, commands, quicklinks and query actions for file search, Google and Dictionary | Additional providers and suggestions |
-| [Applications](https://manual.raycast.com/applications) | Find, open, reveal in the configured file viewer and show package contents | Additional management actions and preferences |
+| [Applications](https://manual.raycast.com/applications) | Find, open, reveal in the configured file viewer, show package contents and copy an application’s name, path or bundle identifier | Additional management actions and preferences |
 | [Action Panel](https://manual.raycast.com/action-panel) | Searchable in-launcher panel with fuzzy action matching, keyboard navigation, favorite toggles and contextual clipboard shortcuts | Command configuration submenus and additional actions |
 | [Keyboard shortcuts](https://manual.raycast.com/keyboard-shortcuts) | Configurable launcher hotkey, per-command global hotkeys, arrows, Return, Escape and application actions | Broader command navigation |
 

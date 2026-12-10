@@ -20,6 +20,32 @@ private enum PackageAction {
     static let modifiers: NSEvent.ModifierFlags = [.option, .command]
 }
 
+private enum ApplicationCopy: String, CaseIterable {
+    case name = "Copy Name"
+    case path = "Copy Path"
+    case identifier = "Copy Bundle Identifier"
+
+    var menuKey: String { self == .identifier ? "c" : "." }
+    var menuModifiers: NSEvent.ModifierFlags { self == .name ? .command : [.shift, .command] }
+
+    static func matching(key: Int, modifiers: NSEvent.ModifierFlags?) -> Self? {
+        switch (key, modifiers) {
+        case (kVK_ANSI_C, [.option, .command]), (kVK_ANSI_Period, [.shift, .command]): return .path
+        case (kVK_ANSI_C, [.control, .command]), (kVK_ANSI_Period, .command): return .name
+        case (kVK_ANSI_C, [.shift, .command]): return .identifier
+        default: return nil
+        }
+    }
+
+    func value(for app: Application) -> String? {
+        switch self {
+        case .path: return app.path
+        case .name: return app.name
+        case .identifier: return Bundle(path: app.path)?.bundleIdentifier
+        }
+    }
+}
+
 private class LauncherPanel: NSPanel {
     let filePreview = FilePreview()
     override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { !filePreview.urls.isEmpty }
@@ -685,6 +711,12 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             showSettings()
             return true
         }
+        if case .application = selectedResult,
+           let field = ApplicationCopy.matching(key: key, modifiers: NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask)) {
+            closeActions()
+            copyApplication(field)
+            return true
+        }
         if let actionPanel {
             return actionPanel.handle(key, modifiers: NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? [])
         }
@@ -1036,6 +1068,15 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 item.keyEquivalentModifierMask = PackageAction.modifiers
             }
         }
+        if case .application = selectedResult {
+            for field in ApplicationCopy.allCases {
+                let item = menu.addItem(withTitle: field.rawValue, action: #selector(copyApplicationItem(_:)), keyEquivalent: field.menuKey)
+                item.target = self
+                item.representedObject = field
+                item.image = NSImage(systemSymbolName: "clipboard", accessibilityDescription: nil)
+                item.keyEquivalentModifierMask = field.menuModifiers
+            }
+        }
         if let id = selectedResult.flatMap(favoriteID) {
             menu.addItem(withTitle: aliases.values[id] == nil ? "Set Alias…" : "Edit Alias…", action: #selector(editAlias), keyEquivalent: "").target = self
             let hotkeyTitle = commandKeys.binding(id) == nil ? CommandHotkeys.setTitle : CommandHotkeys.editTitle
@@ -1059,6 +1100,22 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             self.closeActions()
             if let item, let action = item.action { NSApp.sendAction(action, to: self, from: item) }
         }
+    }
+
+    @objc private func copyApplicationItem(_ sender: NSMenuItem) {
+        if let field = sender.representedObject as? ApplicationCopy { copyApplication(field) }
+    }
+
+    private func copyApplication(_ field: ApplicationCopy) {
+        guard let app = application(at: table.selectedRow) else { return }
+        guard let value = field.value(for: app), !value.isEmpty else {
+            footer.stringValue = "Bundle identifier unavailable"
+            return
+        }
+        let board = NSPasteboard.general
+        board.clearContents()
+        if board.setString(value, forType: .string) { dismiss() }
+        else { footer.stringValue = "Copy failed" }
     }
 
     @objc private func showPackageContents() {

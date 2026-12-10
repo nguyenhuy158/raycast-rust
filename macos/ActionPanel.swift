@@ -9,9 +9,9 @@ private final class ActionRow: NSTableRowView {
 }
 
 final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
-    private static let width: CGFloat = 310
+    private static let width: CGFloat = 350
     private static let inset: CGFloat = 8
-    private static let rowHeight: CGFloat = 32
+    private static let rowHeight: CGFloat = 40
     private static let searchHeight: CGFloat = 38
     private static let visibleRows = 8
     private let items: [NSMenuItem]
@@ -19,6 +19,7 @@ final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
     private let box = NSBox()
     private let search = NSTextField()
     private let table = NSTableView()
+    private var listHeight: NSLayoutConstraint?
     private let empty = NSTextField(labelWithString: "No matching actions")
     private var results: [NSMenuItem] = []
 
@@ -72,7 +73,8 @@ final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
             content.addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
         }
-        let rows = CGFloat(min(max(1, items.count), Self.visibleRows))
+        let height = scroll.heightAnchor.constraint(equalToConstant: Self.rowHeight)
+        listHeight = height
         NSLayoutConstraint.activate([
             box.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
             box.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -(footer + Self.inset)),
@@ -81,7 +83,7 @@ final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
             heading.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Self.inset),
             heading.topAnchor.constraint(equalTo: content.topAnchor, constant: Self.inset),
             scroll.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: Self.inset),
-            scroll.heightAnchor.constraint(equalToConstant: rows * (Self.rowHeight + table.intercellSpacing.height)),
+            height,
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             divider.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: Self.inset / 2),
             divider.leadingAnchor.constraint(equalTo: content.leadingAnchor), divider.trailingAnchor.constraint(equalTo: content.trailingAnchor),
@@ -106,6 +108,8 @@ final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
 
     private func filter() {
         results = searchActions(titles: items.map(\.title), query: search.stringValue).map { items[Int($0)] }
+        let rows = min(max(1, results.count), Self.visibleRows)
+        listHeight?.constant = CGFloat(rows) * (Self.rowHeight + table.intercellSpacing.height)
         table.reloadData()
         empty.isHidden = !results.isEmpty
         if !results.isEmpty { select(0) }
@@ -154,11 +158,18 @@ final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         hint.font = .preferredFont(forTextStyle: .caption1)
         let cell = NSTableCellView()
         cell.textField = label
-        for view in [label, hint] { cell.addSubview(view); view.translatesAutoresizingMaskIntoConstraints = false }
+        let title: NSView
+        if let image = item.image {
+            let icon = NSImageView(image: image)
+            let stack = NSStackView(views: [icon, label])
+            stack.spacing = Self.inset
+            title = stack
+        } else { title = label }
+        for view in [title, hint] { cell.addSubview(view); view.translatesAutoresizingMaskIntoConstraints = false }
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: Self.inset),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: hint.leadingAnchor, constant: -Self.inset),
-            label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            title.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: Self.inset),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: hint.leadingAnchor, constant: -Self.inset),
+            title.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             hint.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -Self.inset),
             hint.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
         ])
