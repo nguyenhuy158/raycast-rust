@@ -44,7 +44,7 @@ private enum SearchResult {
     case createSnippet, searchSnippets(String)
     case snippet(Snippet)
     case clipboardCommand
-    case createQuicklink
+    case createQuicklink, quicklinkTransfer(QuicklinkTransfer)
     case quicklink(Quicklink)
     case emoji(EmojiMatch)
     case emojiCommand
@@ -368,6 +368,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 matches.insert(contentsOf: found, at: 0)
                 if Quicklink.createTitle.localizedCaseInsensitiveContains(query) { matches.insert(.createQuicklink, at: 0) }
             }
+            let transfers = QuicklinkTransfer.allCases.filter {
+                query.isEmpty || $0.rawValue.localizedCaseInsensitiveContains(query)
+            }.map(SearchResult.quicklinkTransfer)
+            if query.isEmpty { matches.append(contentsOf: transfers) } else { matches.insert(contentsOf: transfers, at: 0) }
             let system = SystemCommand.allCases.filter {
                 query.isEmpty || ($0.rawValue + " " + SystemCommand.category).localizedCaseInsensitiveContains(query)
             }.map(SearchResult.systemCommand)
@@ -495,7 +499,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .emoji: openButton.title = canInsert ? "Insert Emoji  ↵" : "Copy Emoji  ↵"
         case .application: openButton.title = "Open Application  ↵"
         case .quicklink: openButton.title = "Open Quicklink  ↵"
-        case .emojiCommand, .createQuicklink, .notesCommand, .createNote, .searchNotes, .focusCommand, .settingsCommand, .clipboardCommand: openButton.title = "Open Command  ↵"
+        case .emojiCommand, .createQuicklink, .quicklinkTransfer, .notesCommand, .createNote, .searchNotes, .focusCommand, .settingsCommand, .clipboardCommand: openButton.title = "Open Command  ↵"
         case .clip: openButton.title = "Paste Entry  ↵"
         case nil: openButton.title = browsingHistory && !history.active ? "Start Recording" : "Open"
         }
@@ -619,6 +623,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .fileCommand: return .searchFiles
         case .emojiCommand: return .emojiPicker
         case .clipboardCommand: return .clipboardHistory
+        case let .quicklinkTransfer(command): return .quicklinkTransfer(command.rawValue)
         case .createQuicklink: return .createQuicklink
         case .createSnippet: return .createSnippet
         case .searchSnippets(""): return .searchSnippets
@@ -934,14 +939,21 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             if copySnippetValue(), canInsert { pasteIntoTarget() }
             return
         }
+        if case let .quicklinkTransfer(command) = selectedResult {
+            command.selectFile(in: panel) { [weak self] file in
+                if let file { self?.transferQuicklinks(command, file: file) }
+            }
+            return
+        }
         if case .createQuicklink = selectedResult { createQuicklink(); return }
         if case let .quicklink(link) = selectedResult {
-            let query = Quicklink.input("Search term")
-            if link.target.contains(Quicklink.placeholder) {
-                guard Quicklink.prompt(link.name, fields: [query], action: "Search"), !query.stringValue.isEmpty else { return }
-            }
-            guard let url = link.destination(query: query.stringValue) else { footer.stringValue = "Invalid quicklink"; return }
-            if let application = link.application {
+            guard let template = QuicklinkTemplate(link.target) else { footer.stringValue = "Unsupported Quicklink"; return }
+            let fields = template.fields.map(Quicklink.input)
+            if !fields.isEmpty, !Quicklink.prompt(link.name, fields: fields, action: "Open") { return }
+            guard let url = template.destination(fields.map(\.stringValue)) else { footer.stringValue = "Enter all Quicklink arguments"; return }
+            let opener = link.opener
+            if link.openWith != nil, opener == nil { footer.stringValue = "Quicklink application is unavailable"; return }
+            if let application = opener {
                 NSWorkspace.shared.open([url], withApplicationAt: application, configuration: .init()) { _, error in
                     DispatchQueue.main.async {
                         if let error { self.footer.stringValue = error.localizedDescription } else { self.dismiss() }
@@ -1114,6 +1126,37 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
     }
 
+    private func transferQuicklinks(_ command: QuicklinkTransfer, file: URL) {
+        do {
+            switch command {
+            case .exportLinks:
+                let snapshot = try savedLinks
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let result = Result { try QuicklinkTransfer.export(snapshot, to: file) }
+                    DispatchQueue.main.async {
+                        do { try result.get(); self.footer.stringValue = "Exported " + String(snapshot.count) + " Quicklinks" }
+                        catch { self.footer.stringValue = error.localizedDescription }
+                    }
+                }
+            case .importLinks:
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let result = Result { try QuicklinkTransfer.decode(Data(contentsOf: file)) }
+                    DispatchQueue.main.async {
+                        do {
+                            let merge = try QuicklinkTransfer.merge(result.get(), existing: self.savedLinks, builtIns: self.builtInLinks)
+                            if merge.added > 0 {
+                                UserDefaults.standard.set(try PropertyListEncoder().encode(merge.links), forKey: Quicklink.defaultsKey)
+                                self.refresh()
+                            }
+                            self.footer.stringValue = merge.summary
+                            self.footer.toolTip = merge.summary
+                        } catch { self.footer.stringValue = error.localizedDescription }
+                    }
+                }
+            }
+        } catch { footer.stringValue = error.localizedDescription }
+    }
+
     private func createQuicklink() {
         let name = Quicklink.input("Name")
         let target = Quicklink.input("Website URL, search template with {query}, or absolute folder path")
@@ -1199,6 +1242,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             title = app.name
             type = "Application"
             icon = NSWorkspace.shared.icon(forFile: app.path)
+        case let .quicklinkTransfer(command):
+            title = command.rawValue
+            type = "Command"
+            icon = NSImage(systemSymbolName: command == .importLinks ? "square.and.arrow.down" : "square.and.arrow.up", accessibilityDescription: nil)
         case .createQuicklink:
             title = Quicklink.createTitle
             type = "Command"
@@ -1286,6 +1333,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         let source: String?
         switch matches[row] {
         case let .queryAction(action): source = action.source
+        case .quicklinkTransfer: source = QuicklinkTransfer.category
         case .systemCommand: source = SystemCommand.category
         default: source = nil
         }
