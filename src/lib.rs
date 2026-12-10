@@ -6,6 +6,7 @@ mod file_search;
 mod focus;
 mod meeting;
 mod quick_ai;
+mod screenshots;
 mod snippets;
 mod windows;
 
