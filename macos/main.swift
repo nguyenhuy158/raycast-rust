@@ -563,6 +563,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case let .quicklink(link): return .quicklink(link.name, link.target, link.application)
         case let .snippet(item): return .snippet(item.id)
         case let .windowCommand(command): return .window(command.rawValue)
+        case .scheduleCommand: return .mySchedule
         case .fileCommand: return .searchFiles
         case .emojiCommand: return .emojiPicker
         case .clipboardCommand: return .clipboardHistory
