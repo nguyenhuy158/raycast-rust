@@ -5,6 +5,7 @@ mod catalog;
 mod file_search;
 mod focus;
 mod meeting;
+mod quick_ai;
 mod snippets;
 mod windows;
 
