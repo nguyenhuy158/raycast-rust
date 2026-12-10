@@ -779,20 +779,27 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     @objc private func setCommandShortcut() {
         guard let id = selectedResult.flatMap(favoriteID), table.selectedRow >= 0,
               let cell = table.view(atColumn: 0, row: table.selectedRow, makeIfNecessary: true) as? NSTableCellView,
-              let name = cell.textField?.stringValue else { return }
-        commandKeys.record(id: id, name: name, in: panel) { [weak self] in self?.panel.makeFirstResponder(self?.field) }
+              let name = cell.accessibilityLabel() else { return }
+        commandKeys.record(id: id, name: name, in: panel) { [weak self] in
+            guard let self else { return }
+            self.table.reloadData()
+            self.panel.makeFirstResponder(self.field)
+        }
     }
 
     private func runCommandShortcut(_ id: FavoriteID) {
         if let key = commandKeys.binding(id)?.shortcut, settings?.recordRegistered(key) == true { return }
         guard let result = resolveCommand(id) else { showSequenceHUD("This command is no longer available."); return }
         if case let .sequence(command) = result {
-            if let front = NSWorkspace.shared.frontmostApplication, front != .current { pasteTarget = front }
             switch command {
             case .reset: resetSequence()
             case .paste:
+                let front = NSWorkspace.shared.frontmostApplication
+                if front != .current { pasteTarget = front }
+                else if !panel.isKeyWindow { pasteTarget = nil }
+                if history.active { history.capture() }
                 guard canInsert else { showSequenceHUD("Allow Accessibility to paste in the active application."); return }
-                guard !history.entries.isEmpty || history.active else { showSequenceHUD("Clipboard history is empty"); return }
+                guard !history.entries.isEmpty else { showSequenceHUD("Clipboard history is empty"); return }
                 pasteSequentially()
             }
             return
@@ -1814,7 +1821,12 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 attributes: [.backgroundColor: NSColor.quaternaryLabelColor, .foregroundColor: NSColor.labelColor]))
             label.attributedStringValue = display
         }
-        (cell.subviews.first { $0.identifier == Layout.cellID } as? NSTextField)?.stringValue = type
+        cell.setAccessibilityLabel(title)
+        var detail = type
+        if !commandKeys.bindings.isEmpty, let id = favoriteID(matches[row]), let assigned = commandKeys.binding(id) {
+            detail = assigned.shortcut.title + "   " + type
+        }
+        (cell.subviews.first { $0.identifier == Layout.cellID } as? NSTextField)?.stringValue = detail
         cell.imageView?.image = icon
         return cell
     }
