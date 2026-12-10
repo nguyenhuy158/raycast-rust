@@ -203,11 +203,15 @@ final class RaycastV1Clipboard {
 
     private func seek(_ cursor: V1ClipboardPreview.Cursor, in list: AXUIElement) throws {
         var rows = children(list, Key.rows)
-        while rows.count < cursor.next {
+        var visited = 0
+        while rows.count <= cursor.next {
             guard NSPasteboard.general.changeCount == cursor.version, NSWorkspace.shared.frontmostApplication == app,
-                  let tail = rows.dropLast().last else { throw Failure.changed }
-            _ = select(tail, in: list)
-            if let loading = rows.last { _ = children(loading) }
+                  visited < rows.count else { throw Failure.changed }
+            for row in rows.dropFirst(visited) {
+                _ = select(row, in: list)
+                _ = children(row).flatMap { children($0) }
+            }
+            visited = rows.count - 1
             let count = rows.count
             let deadline = Date().addingTimeInterval(Self.openTimeout)
             repeat {
@@ -217,10 +221,13 @@ final class RaycastV1Clipboard {
             guard rows.count > count else { throw Failure.changed }
         }
         guard cursor.next > 0, cursor.next <= rows.count else { throw Failure.changed }
-        let anchor = rows[cursor.next - 1]
-        _ = select(anchor, in: list)
+        for row in rows[visited..<cursor.next] {
+            _ = select(row, in: list)
+            _ = children(row).flatMap { children($0) }
+        }
         Thread.sleep(forTimeInterval: Self.settleInterval)
-        guard labels(anchor) == cursor.label else { throw Failure.changed }
+        let hydrated = children(list, Key.rows)
+        guard hydrated.count >= cursor.next, labels(hydrated[cursor.next - 1]) == cursor.label else { throw Failure.changed }
     }
 
     private func collect(_ window: AXUIElement, list: AXUIElement, info: AXUIElement, previous: V1ClipboardPreview?) throws -> V1ClipboardPreview {
