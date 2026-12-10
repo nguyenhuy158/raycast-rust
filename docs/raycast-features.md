@@ -2,6 +2,10 @@
 
 Compared on 2026-12-10 against Raycast Rust 0.3.0. The reference for screen layout was the locally installed Raycast 1.104.39. The feature inventory uses the current [Raycast Manual](https://manual.raycast.com/), which also describes newer versions. Scope covers the desktop launcher, bundled tools, extensions and AI at the feature level. Individual Store extensions, iOS features, billing and enterprise administration are outside this inventory.
 
+## Comparing a feature on macOS
+
+Use the installed Raycast reference and the released Rust app with the same query, appearance, selection and window size. Capture each window with synthetic input. Record observable differences and the action the user should be able to complete in the [comparison tracker](https://github.com/nguyenhuy158/raycast-rust/issues/26). After the change, repeat the capture and execute the action from the launcher. Attach the reference, before and after to the PR, and leave remaining differences on the tracker.
+
 ## Early port priorities
 
 Clipboard History is in progress in v0.4.0. The floating Markdown note workflow is available in v0.5.0. Quicklinks in v0.7.0 includes five web searches and saved website or folder shortcuts with an optional application. Emoji Picker in v0.8.0 searches names and shortcodes. Direct insertion requires Accessibility permission. Calculator and Snippets are pending. The order follows [Umino’s daily Raycast workflows](https://note.com/taraco_mom/n/n025eea326427?hl=en).
@@ -46,7 +50,7 @@ See the [MVP acceptance checklist](mvp.md) for runtime evidence.
 
 | Raycast feature | Available in the port | Remaining |
 | --- | --- | --- |
-| [Root search](https://manual.raycast.com/search-bar) | Application results | Mixed command and content results, favorites and suggestions |
+| [Root search](https://manual.raycast.com/search-bar) | Apps, commands, quicklinks and query actions for file search, Google and Dictionary | Additional providers, favorites and suggestions |
 | [Applications](https://manual.raycast.com/applications) | Find, open, reveal in Finder | Additional management actions and preferences |
 | [Action Panel](https://manual.raycast.com/action-panel) | Application actions menu | Searchable panel and richer contextual actions |
 | [Keyboard shortcuts](https://manual.raycast.com/keyboard-shortcuts) | Toggle, arrows, Return, Escape and application actions | Broader command navigation |

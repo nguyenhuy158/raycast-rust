@@ -21,6 +21,8 @@ private class LauncherPanel: NSPanel {
 }
 
 private enum SearchResult {
+    case queryHeading(String)
+    case queryAction(QueryAction)
     case application(UInt64)
     case clipboardCommand
     case createQuicklink
@@ -140,6 +142,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         clipboardTypes.setAccessibilityLabel("Filter clipboard by type")
         clipboardTypes.target = self
         clipboardTypes.action = #selector(filterClipboard)
+        let badge = NSImageView(image: NSApp.applicationIconImage)
+        badge.imageScaling = .scaleProportionallyUpOrDown
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(badge)
         let controls = NSStackView(views: [clipboardTypes, openButton, actions])
         controls.spacing = Layout.inset
         footer.font = .preferredFont(forTextStyle: .caption1)
@@ -157,7 +163,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             topRule.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             section.topAnchor.constraint(equalTo: topRule.bottomAnchor, constant: Layout.inset / 2),
             section.leadingAnchor.constraint(equalTo: field.leadingAnchor),
-            scroll.topAnchor.constraint(equalTo: section.bottomAnchor, constant: Layout.inset / 2),
+            scroll.topAnchor.constraint(equalTo: section.bottomAnchor, constant: Layout.inset / 4),
             bottomRule.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
             bottomRule.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             bottomRule.trailingAnchor.constraint(equalTo: content.trailingAnchor),
@@ -166,7 +172,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -Layout.footerHeight),
-            footer.leadingAnchor.constraint(equalTo: field.leadingAnchor),
+            badge.leadingAnchor.constraint(equalTo: field.leadingAnchor),
+            badge.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
+            badge.widthAnchor.constraint(equalToConstant: Layout.icon.width),
+            badge.heightAnchor.constraint(equalToConstant: Layout.icon.height),
+            footer.leadingAnchor.constraint(equalTo: badge.trailingAnchor, constant: Layout.inset / 2),
             footer.trailingAnchor.constraint(lessThanOrEqualTo: controls.leadingAnchor),
             footer.centerYAnchor.constraint(equalTo: content.bottomAnchor, constant: -Layout.footerHeight / 2)
         ])
@@ -247,11 +257,15 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             else if FloatingNote.title.localizedCaseInsensitiveContains(query) { matches.insert(.notesCommand, at: 0) }
             if query.isEmpty { matches.append(.clipboardCommand) }
             else if Self.clipboardTitle.localizedCaseInsensitiveContains(query) { matches.insert(.clipboardCommand, at: 0) }
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                matches.append(.queryHeading("Use “" + query + "” with…"))
+                matches.append(contentsOf: QueryAction.allCases.map(SearchResult.queryAction))
+            }
         }
         table.reloadData()
-        if !matches.isEmpty { select(0) }
+        if let first = matches.indices.first(where: { self.tableView(table, shouldSelectRow: $0) }) { select(first) }
         section.stringValue = browsingHistory ? Self.clipboardTitle : "Results"
-        footer.stringValue = browsingHistory ? (history.active ? "Recording · esc to return" : "Recording paused") : shortcutHint ?? "Raycast Rust"
+        footer.stringValue = browsingHistory ? (history.active ? "Recording · esc to return" : "Recording paused") : shortcutHint ?? ""
         if matches.isEmpty && !browsingHistory { footer.stringValue = "No matching applications or commands" }
         if browsingEmoji {
             section.stringValue = Self.emojiTitle
@@ -275,6 +289,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private func updatePrimaryAction() {
         switch selectedResult {
+        case .queryHeading: openButton.title = ""
+        case .queryAction(let action): openButton.title = action.rawValue + "  ↵"
         case .emoji: openButton.title = canInsert ? "Insert Emoji  ↵" : "Copy Emoji  ↵"
         case .application: openButton.title = "Open Application  ↵"
         case .quicklink: openButton.title = "Open Quicklink  ↵"
@@ -282,10 +298,32 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .clip: openButton.title = "Paste Entry  ↵"
         case nil: openButton.title = browsingHistory && !history.active ? "Start Recording" : "Open"
         }
+        applyKeycaps(to: openButton, keys: ["↵"])
+        applyKeycaps(to: actions, keys: ["⌘", "K"])
+    }
+
+    private func applyKeycaps(to button: NSButton, keys: [String]) {
+        let title = NSMutableAttributedString(string: button.title, attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)])
+        for key in keys {
+            let range = (title.string as NSString).range(of: key, options: .backwards)
+            if range.location != NSNotFound {
+                title.addAttribute(.backgroundColor, value: NSColor.quaternaryLabelColor, range: range)
+            }
+        }
+        button.attributedTitle = title
+    }
+
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
+        if case .queryHeading = matches[row] { return false }
+        return true
     }
 
     private func select(_ row: Int) {
         guard matches.indices.contains(row) else { return }
+        if case .queryHeading = matches[row] {
+            select(row + (row < table.selectedRow ? -1 : 1))
+            return
+        }
         table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         table.scrollRowToVisible(row)
     }
@@ -340,6 +378,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
             items.append((history.active ? "Pause Recording" : "Start Recording", #selector(toggleCapture)))
             choices = items
+        } else if case let .queryAction(action) = selectedResult {
+            choices = [(action.rawValue, #selector(openSelection))]
         } else if browsingEmoji {
             choices = canInsert ? [("Insert Emoji", #selector(openSelection)), ("Copy Emoji", #selector(copyEmoji))] : [("Copy Emoji", #selector(copyEmoji))]
         } else if application(at: table.selectedRow) == nil {
@@ -399,6 +439,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     @objc private func openSelection() {
+        if case let .queryAction(action) = selectedResult {
+            if action.open(query: field.stringValue) { dismiss() }
+            else { footer.stringValue = "Could not open " + action.rawValue }
+            return
+        }
         if case .createQuicklink = selectedResult { createQuicklink(); return }
         if case let .quicklink(link) = selectedResult {
             let query = Quicklink.input("Search term")
@@ -510,6 +555,24 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         let type: String
         let icon: NSImage?
         switch matches[row] {
+        case let .queryHeading(text):
+            let label = NSTextField(labelWithString: text)
+            label.font = section.font
+            label.textColor = .secondaryLabelColor
+            label.lineBreakMode = .byTruncatingTail
+            let container = NSView()
+            container.addSubview(label)
+            label.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Layout.inset / 2),
+                label.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor),
+                label.centerYAnchor.constraint(equalTo: container.centerYAnchor)
+            ])
+            return container
+        case let .queryAction(action):
+            title = action.rawValue + "   " + action.source
+            type = action == .google ? "Quicklink" : "Command"
+            icon = NSImage(systemSymbolName: action.symbol, accessibilityDescription: nil)
         case .application:
             guard let app = application(at: row) else { return nil }
             title = app.name
@@ -575,7 +638,13 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
             ])
         }
-        cell.textField?.stringValue = title
+        if case let .queryAction(action) = matches[row] {
+            let display = NSMutableAttributedString(string: action.rawValue + "   ")
+            display.append(NSAttributedString(string: action.source, attributes: [.foregroundColor: NSColor.secondaryLabelColor]))
+            cell.textField?.attributedStringValue = display
+        } else {
+            cell.textField?.stringValue = title
+        }
         (cell.subviews.first { $0.identifier == Layout.cellID } as? NSTextField)?.stringValue = type
         cell.imageView?.image = icon
         return cell
