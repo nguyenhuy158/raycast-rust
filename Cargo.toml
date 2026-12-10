@@ -1,12 +1,23 @@
 [package]
 name = "raycast-rust"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 
+[lib]
+name = "launcher_core"
+crate-type = ["staticlib", "cdylib", "lib"]
+
+[features]
+bindings = ["uniffi/cli"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindings"]
+
 [dependencies]
-objc = "0.2.7"
-cocoa = "0.26.1"
+uniffi = "0.32.2"
 
 [profile.release]
-strip = true
+strip = "debuginfo"
 lto = "thin"
