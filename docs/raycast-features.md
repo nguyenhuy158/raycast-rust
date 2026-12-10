@@ -1,6 +1,6 @@
 # Raycast feature checklist for macOS
 
-Updated for Raycast Rust 0.13.0 on 2026-12-10. The reference for screen layout was the locally installed Raycast 1.104.39. The feature inventory uses the current [Raycast Manual](https://manual.raycast.com/), which also describes newer versions. Scope covers the desktop launcher, bundled tools, extensions and AI at the feature level. Individual Store extensions, iOS features, billing and enterprise administration are outside this inventory.
+Updated for Raycast Rust 0.14.0 on 2026-12-11. The reference for screen layout was the locally installed Raycast 1.104.39. The feature inventory uses the current [Raycast Manual](https://manual.raycast.com/), which also describes newer versions. Scope covers the desktop launcher, bundled tools, extensions and AI at the feature level. Individual Store extensions, iOS features, billing and enterprise administration are outside this inventory.
 
 ## Comparing a feature on macOS
 
@@ -8,7 +8,7 @@ Use the installed Raycast reference and the released Rust app with the same quer
 
 ## Early port priorities
 
-Clipboard History includes pins, grouped paste formats and on-device image text search and actions to copy recognized text or QR values. The [v2 clipboard importer](clipboard-history.md#import-existing-raycast-clipboard-history) previews text entries and pins before merging them. Migration of the owner’s history is pending. The floating Markdown note workflow is available in v0.5.0. Quicklinks in v0.7.0 includes five web searches and saved website or folder shortcuts with an optional application. Emoji Picker in v0.8.0 searches names and shortcodes. Direct insertion requires Accessibility permission. Calculator handles arithmetic, dated currency rates and offline physical unit conversions. The order follows [Umino’s daily Raycast workflows](https://note.com/taraco_mom/n/n025eea326427?hl=en).
+Clipboard History includes pins, grouped paste formats and on-device image text search and actions to copy recognized text or QR values. The [v2 clipboard importer](clipboard-history.md#import-existing-raycast-clipboard-history) previews text entries and pins before merging them. Migration of the owner’s history is pending. The floating Markdown note library supports creating, switching and searching documents in v0.14.0. Quicklinks in v0.7.0 includes five web searches and saved website or folder shortcuts with an optional application. Emoji Picker in v0.8.0 searches names and shortcodes. Direct insertion requires Accessibility permission. Calculator handles arithmetic, dated currency rates and offline physical unit conversions. The order follows [Umino’s daily Raycast workflows](https://note.com/taraco_mom/n/n025eea326427?hl=en).
 
 | Priority | Feature | Acceptance scenario on macOS |
 | --- | --- | --- |
