@@ -40,3 +40,11 @@ The source export stays on disk. The passphrase is used locally to unlock it. Su
 Open the launcher from the destination app, search **Paste Sequentially**, and press Return. Each invocation pastes one entry, newest first, including all captured formats and grouped items. A pin keeps an entry in history without moving it ahead of newer copies in the sequence. macOS Accessibility permission is required to send the paste keystroke. The commands are also available in Clipboard History’s Actions panel.
 
 A new clipboard change or the configured idle timeout starts again at the newest entry. At the end, the launcher shows **End of paste sequence**. Run **Reset Paste Sequence** to start over immediately. In Settings, choose a timeout of 30 seconds, 1 minute (default), or 3 minutes. **Add a new line after pasting text** defaults to on and applies to plain text, HTML and RTF. Links retain their URL representation. Files and images keep their original data. Entries saved before copy timestamps were introduced use their existing order after dated entries.
+
+### Import plain text from Raycast v1
+
+On a Mac running English Raycast v1, choose **Clipboard History → Actions → Import Text from Raycast v1…**. Raycast Rust needs Accessibility permission. **Preview** opens the source list and selects entries so the app can compare each row with its detail. Leave Raycast in front until the preview appears. Escape cancels. The source selection is restored before the preview.
+
+Review the verified, pinned, skipped and combined counts, then choose **Import**. Eligible entries must be identified as text and match both the full displayed row and the source character count. A shortened row, uncertain pin state, image, file or group cannot establish the original text this way. Equal UTF-8 texts are combined and a pinned copy retains its pin. The import saves plain text with unknown source dates. A repeat preserves locally removed pins. The scan can stop at its time, row or size limit and reports that in the preview.
+
+Before changing an existing archive, the app saves a private copy in the **Clipboard Migration Backups** folder alongside **PinnedClipboard.plist** in Application Support/Raycast Rust. A v2 export remains the option for supported entries that need richer data.

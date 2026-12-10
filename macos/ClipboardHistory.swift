@@ -247,7 +247,7 @@ final class ClipboardHistory {
     private static let byteLimit = 64 * 1024 * 1024
     private static let interval: TimeInterval = 0.5
     private let board: NSPasteboard
-    private let archive: URL
+    let archive: URL
     private var archiveReadError: Error?
     var pasteboardVersion: Int { board.changeCount }
     private var observed: Int
