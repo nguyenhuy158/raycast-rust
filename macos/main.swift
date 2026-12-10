@@ -952,7 +952,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 DispatchQueue.main.async {
                     self.importingClipboard = false
                     switch result {
-                    case .success(let batch): self.previewClipboardImport(batch)
+                    case .success(let batch):
+                        self.refresh()
+                        self.previewClipboardImport(batch)
                     case .failure(let error):
                         let alert = NSAlert()
                         alert.messageText = "Could not read Clipboard History"
