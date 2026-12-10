@@ -2,9 +2,35 @@ import AppKit
 import Carbon
 
 private final class ActionRow: NSTableRowView {
+    private static let radius: CGFloat = 6
+    private static let selectionOpacity: CGFloat = 0.12
+    private static let highContrastOpacity: CGFloat = 0.25
+
     override func drawSelection(in dirtyRect: NSRect) {
-        NSColor.selectedContentBackgroundColor.withAlphaComponent(0.22).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5).fill()
+        let opacity = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? Self.highContrastOpacity : Self.selectionOpacity
+        NSColor.labelColor.withAlphaComponent(opacity).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: Self.radius, yRadius: Self.radius).fill()
+    }
+}
+
+private final class ActionKeycap: NSTextField {
+    private static let size = NSSize(width: 24, height: 21)
+    private static let padding: CGFloat = 4
+    private static let radius: CGFloat = 4
+    private static let opacity: CGFloat = 0.09
+
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: max(Self.size.width, super.intrinsicContentSize.width + Self.padding), height: Self.size.height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.labelColor.withAlphaComponent(Self.opacity).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: Self.radius, yRadius: Self.radius).fill()
+        let text = attributedStringValue
+        let origin = NSPoint(x: bounds.midX - text.size().width / 2, y: bounds.midY - text.size().height / 2)
+        text.draw(at: origin)
     }
 }
 
@@ -14,6 +40,9 @@ final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
     private static let rowHeight: CGFloat = 40
     private static let searchHeight: CGFloat = 38
     private static let visibleRows = 8
+    private static let keySpacing: CGFloat = 2
+    private static let returnKey = "↵"
+    private static let modifierKeys: [(NSEvent.ModifierFlags, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
     private let items: [NSMenuItem]
     private let finish: (NSMenuItem?) -> Void
     private let box = NSBox()
@@ -150,13 +179,24 @@ final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         let item = results[row]
         let label = NSTextField(labelWithString: item.title)
         label.lineBreakMode = .byTruncatingTail
-        let modifiers = item.keyEquivalentModifierMask
-        let modifierHint = (modifiers.contains(.shift) ? "⇧ " : "") + (modifiers.contains(.option) ? "⌥ " : "") + "⌘ "
-        let shortcut = item.keyEquivalent == "\r" ? "⌘ ↵" : item.keyEquivalent.isEmpty ? (item === items.first ? "↵" : "") : modifierHint + item.keyEquivalent.uppercased()
-        let hint = NSTextField(labelWithString: shortcut)
-        hint.textColor = .secondaryLabelColor
-        hint.font = .preferredFont(forTextStyle: .caption1)
+        let keys: [String]
+        if item.keyEquivalent.isEmpty {
+            keys = item === items.first ? [Self.returnKey] : []
+        } else {
+            let modifiers = Self.modifierKeys.compactMap { item.keyEquivalentModifierMask.contains($0.0) ? $0.1 : nil }
+            keys = modifiers + [item.keyEquivalent == "\r" ? Self.returnKey : item.keyEquivalent.uppercased()]
+        }
+        let hint = NSStackView(views: keys.map { key in
+            let badge = ActionKeycap(labelWithString: key)
+            badge.font = .preferredFont(forTextStyle: .caption1)
+            badge.textColor = .labelColor
+            badge.setAccessibilityElement(false)
+            return badge
+        })
+        hint.spacing = Self.keySpacing
+        hint.setContentHuggingPriority(.required, for: .horizontal)
         let cell = NSTableCellView()
+        cell.setAccessibilityLabel(([item.title] + keys).joined(separator: " "))
         cell.textField = label
         let title: NSView
         if let image = item.image {
