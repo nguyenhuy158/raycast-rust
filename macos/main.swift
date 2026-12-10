@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import Quartz
+import UniformTypeIdentifiers
 
 private enum Layout {
     static let size = NSSize(width: 750, height: 474)
@@ -81,6 +82,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private static let clipboardTitle = "Clipboard History"
     private let history = ClipboardHistory(archive: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Raycast Rust/PinnedClipboard.plist"))
+    private var importingClipboard = false
     private var actionPanel: ActionPanel?
     private var snippetEditor: SnippetEditor?
     private let snippetLibrary = SnippetLibrary()
@@ -702,6 +704,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                          (entry.pinned ? "Unpin" : "Pin", #selector(pinEntry)), ("Delete Entry", #selector(deleteEntry))]
             }
             items.append((history.active ? "Pause Recording" : "Start Recording", #selector(toggleCapture)))
+            if !importingClipboard { items.append(("Import Raycast Clipboard History…", #selector(importClipboard))) }
             choices = items
         } else if case let .systemCommand(command) = selectedResult {
             choices = [(command.rawValue, #selector(openSelection))]
@@ -766,6 +769,77 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         guard let app = application(at: table.selectedRow) else { return }
         dismiss()
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: app.path)])
+    }
+
+    @objc private func importClipboard() {
+        guard !importingClipboard else { return }
+        let picker = NSOpenPanel()
+        picker.title = "Choose a Raycast v2 Export"
+        if let type = UTType(filenameExtension: "rayconfig") { picker.allowedContentTypes = [type] }
+        picker.beginSheetModal(for: panel) { [weak self] response in
+            guard response == .OK, let self, let url = picker.url else { return }
+            self.unlockClipboardExport(url)
+        }
+    }
+
+    private func unlockClipboardExport(_ url: URL) {
+        let alert = NSAlert()
+        alert.messageText = "Unlock Clipboard History"
+        alert.informativeText = "Enter the export passphrase to preview the clipboard entries on this Mac."
+        let password = NSSecureTextField()
+        password.sizeToFit()
+        password.frame.size.width = Layout.size.width / 2
+        alert.accessoryView = password
+        alert.window.initialFirstResponder = password
+        alert.addButton(withTitle: "Preview")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: panel) { [weak self] response in
+            defer { password.stringValue = "" }
+            guard response == .alertFirstButtonReturn, let self else { return }
+            self.importingClipboard = true
+            let passphrase = password.stringValue
+            self.footer.stringValue = "Reading clipboard export…"
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Result { try readRaycastClipboardExport(path: url.path, passphrase: passphrase) }
+                DispatchQueue.main.async {
+                    self.importingClipboard = false
+                    switch result {
+                    case .success(let batch): self.previewClipboardImport(batch)
+                    case .failure(let error):
+                        let alert = NSAlert()
+                        alert.messageText = "Could not read Clipboard History"
+                        switch error as? RaycastExportError {
+                        case .Authentication: alert.informativeText = "Check the passphrase and try again. A modified export also fails to unlock."
+                        case .Format: alert.informativeText = "Choose an encrypted Raycast v2 export."
+                        case .TooLarge: alert.informativeText = "This export exceeds the import size limit."
+                        case .NoClipboard: alert.informativeText = "Clipboard History was not included in this export."
+                        default: alert.informativeText = "The export is unreadable, corrupt or unsupported."
+                        }
+                        alert.beginSheetModal(for: self.panel)
+                        self.refresh()
+                    }
+                }
+            }
+        }
+    }
+
+    private func previewClipboardImport(_ batch: RaycastClipBatch) {
+        let alert = NSAlert()
+        alert.messageText = "Import Clipboard History?"
+        let pinned = batch.rows.filter(\.pinned).count
+        alert.informativeText = "\(batch.rows.count) text entries, including \(pinned) pinned. Entries reduced to plain text: \(batch.textOnly). Unsupported entries skipped: \(batch.skipped), including \(batch.skippedPins) pinned."
+        if !batch.rows.isEmpty { alert.addButton(withTitle: "Import") }
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: panel) { [weak self] response in
+            guard let self else { return }
+            self.refresh()
+            guard !batch.rows.isEmpty, response == .alertFirstButtonReturn else { return }
+            do {
+                let count = try self.history.importRaycast(batch.rows)
+                self.refresh()
+                self.footer.stringValue = "Imported \(count) new entries"
+            } catch { self.footer.stringValue = error.localizedDescription }
+        }
     }
 
     @objc private func toggleCapture() {

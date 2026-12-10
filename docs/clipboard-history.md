@@ -25,6 +25,12 @@ The recorder skips the whole copy if an item self-reports an excluded bundle ID 
 
 Concealed, transient and auto-generated items are always skipped. Exclusion decisions happen before capturing content or indexing image text. [Pasteboard marker conventions](https://nspasteboard.org/)
 
-## Existing Raycast data
+## Import existing Raycast Clipboard History
 
-Raycast documents encrypted configuration exports and its own v1-to-v2 transfer. Its manual specifically identifies clipboard history as additional data carried by direct migration from v1. Compatibility between those formats and this independent app has not been verified. The port currently captures new entries after recording is enabled. [Import and Export](https://manual.raycast.com/import-export)
+1. In **Raycast v2**, run **Export Settings & Data** and save the encrypted `.rayconfig` on your Mac. For history still in Raycast v1, first use **Migrate from Raycast v1** in v2 and verify that your history and pins appear there. Raycast requires v1.104.16 or later for this transfer. If v2 offers to transfer hotkeys, you can keep using the v1 hotkeys by declining. [Raycast’s import and export manual](https://manual.raycast.com/import-export)
+2. In **Raycast Rust**, open **Clipboard History → Actions → Import Raycast Clipboard History…**. Choose the v2 export and enter its passphrase in the native secure field.
+3. Choose **Preview**. Review the number of supported text entries, pins and skipped entries. **Import** merges supported entries into the local archive. **Cancel** leaves it untouched.
+
+The importer reads the v2 `RAYCFG3` format. Each item in a supported entry needs a nonempty plain-text representation. Grouped text keeps its order. Entries with extra formats are reduced to plain text. If any item has no supported plain text, the whole entry is skipped. Preview reports the number reduced to text, the number skipped and how many skipped entries were pinned. Imported text and pins survive relaunch. Repeating the same import preserves local entries and avoids adding the same imported entries twice.
+
+The source export stays on disk. The passphrase is used locally to unlock it. Support was tested with a synthetic encrypted export. An import from a real owner export still needs verification.
