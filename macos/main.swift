@@ -35,6 +35,7 @@ private enum SearchResult {
     case emoji(EmojiMatch)
     case emojiCommand
     case focusCommand
+    case settingsCommand
     case notesCommand
     case clip(ClipboardEntry)
 }
@@ -80,14 +81,19 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private let actions = NSButton(title: "Actions  ⌘ K", target: nil, action: nil)
     private let openButton = NSButton(title: "Open Application  ↵", target: nil, action: nil)
     private var shortcutHint: String?
-    private var hotKey: EventHotKeyRef?
-    private var handler: EventHandlerRef?
+    private var settings: LauncherSettings?
+    private lazy var launcherShortcut = GlobalShortcut { [weak self] in
+        guard let self, self.settings?.cancelRecording() != true else { return }
+        self.toggle()
+    }
     private var rows: [UInt64: Application] = [:]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
         let appItem = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
         let appMenu = NSMenu()
+        appMenu.addItem(withTitle: LauncherSettings.title + "…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Raycast Rust", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         NSApp.mainMenu = menu
@@ -113,7 +119,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if UserDefaults.standard.bool(forKey: SnippetLibrary.expansionKey) { _ = snippetExpansion.start() }
         configureContent()
         panel.center()
-        registerShortcut()
+        shortcutHint = launcherShortcut.start()
         if focusStore.current != nil { focus.show() } else { show() }
     }
 
@@ -201,27 +207,22 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         ])
     }
 
-    private func registerShortcut() {
-        var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        let target = GetApplicationEventTarget()
-        let installed = InstallEventHandler(target, { _, _, context in
-            guard let context else { return OSStatus(eventNotHandledErr) }
-            Unmanaged<Launcher>.fromOpaque(context).takeUnretainedValue().toggle()
-            return noErr
-        }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), &handler)
-        let launcherHotKeyID = EventHotKeyID(signature: OSType(kEventClassApplication), id: 1)
-        if installed != noErr || RegisterEventHotKey(UInt32(kVK_Space), UInt32(controlKey | optionKey),
-            launcherHotKeyID, target, 0, &hotKey) != noErr {
-            shortcutHint = "Shortcut unavailable. Reopen Raycast Rust from Finder."
+    @objc private func showSettings() {
+        if settings == nil {
+            settings = LauncherSettings(binding: launcherShortcut) { [weak self] in
+                self?.shortcutHint = nil
+                self?.refresh()
+            }
         }
+        panel.orderOut(nil)
+        settings?.show()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { note.save() ? .terminateNow : .terminateCancel }
 
     func applicationWillTerminate(_ notification: Notification) {
         snippetExpansion.stop()
-        if let hotKey { UnregisterEventHotKey(hotKey) }
-        if let handler { RemoveEventHandler(handler) }
+        launcherShortcut.stop()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -316,6 +317,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 if query.isEmpty { matches.append(result) }
                 else if title.localizedCaseInsensitiveContains(query) { matches.insert(result, at: 0) }
             }
+            if query.isEmpty { matches.append(.settingsCommand) }
+            else if LauncherSettings.title.localizedCaseInsensitiveContains(query) { matches.insert(.settingsCommand, at: 0) }
             let focusTitle = focusStore.current == nil ? FocusStore.startTitle : FocusStore.activeTitle
             if query.isEmpty { matches.append(.focusCommand) }
             else if focusTitle.localizedCaseInsensitiveContains(query) { matches.insert(.focusCommand, at: 0) }
@@ -413,7 +416,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .emoji: openButton.title = canInsert ? "Insert Emoji  ↵" : "Copy Emoji  ↵"
         case .application: openButton.title = "Open Application  ↵"
         case .quicklink: openButton.title = "Open Quicklink  ↵"
-        case .emojiCommand, .createQuicklink, .notesCommand, .focusCommand, .clipboardCommand: openButton.title = "Open Command  ↵"
+        case .emojiCommand, .createQuicklink, .notesCommand, .focusCommand, .settingsCommand, .clipboardCommand: openButton.title = "Open Command  ↵"
         case .clip: openButton.title = "Paste Entry  ↵"
         case nil: openButton.title = browsingHistory && !history.active ? "Start Recording" : "Open"
         }
@@ -448,6 +451,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     private func handleKey(_ key: Int) -> Bool {
+        if key == kVK_ANSI_Comma, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
+            showSettings()
+            return true
+        }
         if let actionPanel {
             return actionPanel.handle(key, modifiers: NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? [])
         }
@@ -753,6 +760,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             if canInsert { pasteIntoTarget(text: emoji.glyph) } else { copyEmoji() }
             return
         }
+        if case .settingsCommand = selectedResult { showSettings(); return }
         if case .focusCommand = selectedResult { panel.orderOut(nil); focus.show(); return }
         if case .notesCommand = selectedResult { panel.orderOut(nil); note.show(); return }
         if case .clipboardCommand = selectedResult {
@@ -956,6 +964,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             title = Self.emojiTitle
             type = "Command"
             icon = NSImage(systemSymbolName: "face.smiling", accessibilityDescription: nil)
+        case .settingsCommand:
+            title = LauncherSettings.title
+            icon = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+            type = "Command"
         case .focusCommand:
             title = focusStore.current == nil ? FocusStore.startTitle : FocusStore.activeTitle
             icon = NSImage(systemSymbolName: "scope", accessibilityDescription: nil)

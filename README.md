@@ -1,6 +1,6 @@
 # Raycast Rust
 
-A native macOS application launcher with a Swift/AppKit interface and a statically linked Rust search core. Open the app once, then press **Control–Option–Space**, type an application name, and press **Return**. Use the arrow keys to select, Escape to dismiss, and Command–Q to quit. Quit and relaunch after installing new applications to refresh the index.
+A native macOS application launcher with a Swift/AppKit interface and a statically linked Rust search core. Open the app once, then press **Control–Option–Space**, type an application name, and press **Return**. Change the launcher hotkey in **Settings** (Command–comma). Use the arrow keys to select, Escape to dismiss, and Command–Q to quit. Quit and relaunch after installing new applications to refresh the index.
 
 Type an expression such as `24*7` or a conversion such as `100 USD to JPY` directly in the launcher. Press **Return** to copy the result. Currency conversions show the reference rate date.
 
