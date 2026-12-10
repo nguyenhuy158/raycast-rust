@@ -3,8 +3,10 @@ import UniformTypeIdentifiers
 
 final class FocusStore {
     static let startTitle = "Start Focus Session"
+    static let editTitle = "Edit Focus Session"
     static let activeTitle = "Show Focus Session"
     private static let key = "focusSession"
+    private static let menuKey = "focusSessionInMenuBar"
     private static let targetsKey = "focusTargets"
     private static let sleepKey = "focusPausedForSleep"
     private let defaults: UserDefaults
@@ -29,6 +31,20 @@ final class FocusStore {
         return true
     }
 
+    var inMenuBar: Bool {
+        get { defaults.bool(forKey: Self.menuKey) }
+        set { defaults.set(newValue, forKey: Self.menuKey) }
+    }
+
+    func edit(goal: String, minutes: UInt16?, targets: FocusTargets) -> Bool {
+        guard let saved = defaults.string(forKey: Self.key),
+              let edited = editFocus(saved: saved, goal: goal, minutes: minutes, now: now()),
+              let data = try? JSONEncoder().encode(targets) else { return false }
+        defaults.set(data, forKey: Self.targetsKey)
+        defaults.set(edited, forKey: Self.key)
+        return true
+    }
+
     var targets: FocusTargets? {
         defaults.data(forKey: Self.targetsKey).flatMap { try? JSONDecoder().decode(FocusTargets.self, from: $0) }
     }
@@ -46,7 +62,7 @@ final class FocusStore {
     }
 
     func complete() {
-        for key in [Self.key, Self.targetsKey, Self.sleepKey] { defaults.removeObject(forKey: key) }
+        for key in [Self.key, Self.targetsKey, Self.sleepKey, Self.menuKey] { defaults.removeObject(forKey: key) }
     }
 }
 
@@ -72,7 +88,11 @@ final class FocusPanel: NSObject, NSWindowDelegate {
     private let countdown = NSTextField(labelWithString: "")
     private let submit = NSButton()
     private let stack = NSStackView()
-    private var timer: Timer?
+    private static let moveTitle = "Move to Menu Bar"
+    private static let detachTitle = "Detach from Menu Bar"
+    private static let saveTitle = "Save Changes"
+    private var editing = false
+    private var status: NSStatusItem?
     private let formatter = DateComponentsFormatter()
 
     init(store: FocusStore) {
@@ -127,7 +147,25 @@ final class FocusPanel: NSObject, NSWindowDelegate {
         watch()
     }
 
-    func show() {
+    func restorePresentation() {
+        if store.inMenuBar, let current = store.current { display(current) } else { show() }
+    }
+
+    @objc func edit() {
+        guard let current = store.current else { show(); return }
+        editing = true
+        goal.stringValue = current.goal
+        duration.stringValue = current.minutes.map(String.init) ?? Self.noLimit
+        applications.stringValue = store.targets?.applications.joined(separator: ", ") ?? ""
+        websites.stringValue = store.targets?.websites.joined(separator: ", ") ?? ""
+        form()
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(goal)
+    }
+
+    @objc func show() {
+        editing = false
         if let active = store.current { display(active) } else { form() }
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
@@ -135,8 +173,6 @@ final class FocusPanel: NSObject, NSWindowDelegate {
     }
 
     private func reset() {
-        timer?.invalidate()
-        timer = nil
         for view in stack.arrangedSubviews { view.removeFromSuperview() }
     }
 
@@ -161,9 +197,18 @@ final class FocusPanel: NSObject, NSWindowDelegate {
         caption.lineBreakMode = .byWordWrapping
         stack.addArrangedSubview(caption)
         caption.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        submit.title = FocusStore.startTitle
+        if editing && message.isEmpty { caption.stringValue = "Duration is the total session length, including time already focused." }
+        submit.title = editing ? Self.saveTitle : FocusStore.startTitle
         submit.action = #selector(start)
-        stack.addArrangedSubview(submit)
+        if editing {
+            let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancelEditing))
+            stack.addArrangedSubview(NSStackView(views: [submit, cancel]))
+        } else { stack.addArrangedSubview(submit) }
+    }
+
+    @objc private func cancelEditing() {
+        show()
+        if store.inMenuBar { panel.orderOut(nil) }
     }
 
     @objc private func start() {
@@ -176,14 +221,18 @@ final class FocusPanel: NSObject, NSWindowDelegate {
             form(message: "Allow Accessibility for Raycast Rust in System Settings to check active websites, or clear the website list.")
             return
         }
-        guard (text == Self.noLimit || minutes != nil), store.start(goal: goal.stringValue, minutes: minutes, targets: targets),
+        let valid = text == Self.noLimit || minutes != nil
+        guard valid && (editing ? store.edit(goal: goal.stringValue, minutes: minutes, targets: targets)
+                                  : store.start(goal: goal.stringValue, minutes: minutes, targets: targets)),
               let session = store.current else {
-            form(message: "Enter a goal and a duration of 1–1440 minutes, or select No Limit.")
+            form(message: editing ? "Enter a goal and a total duration longer than elapsed time (up to 1440 minutes), or No Limit." : "Enter a goal and a duration of 1–1440 minutes, or select No Limit.")
             return
         }
         blockedTitle.stringValue = ""
+        editing = false
         display(session)
         watch()
+        if store.inMenuBar { panel.orderOut(nil) }
     }
 
     @objc private func chooseApp() {
@@ -201,26 +250,33 @@ final class FocusPanel: NSObject, NSWindowDelegate {
         guard let session = store.current else { return }
         store.pause(!session.paused)
         blockedTitle.stringValue = ""
-        if let updated = store.current { display(updated) }
+        if let updated = store.current { display(updated); watch() }
     }
 
-    @objc private func sleep() { store.pause(true, sleeping: true) }
+    @objc private func sleep() { store.pause(true, sleeping: true); watch() }
 
     @objc private func wake() {
         store.wake()
-        if panel.isVisible, let current = store.current { display(current) }
+        watch()
+        if !editing, let current = store.current { display(current) }
     }
 
     private func watch() {
         monitor?.invalidate()
-        guard store.current != nil, let targets = store.targets else { return }
+        guard let current = store.current, !current.paused else { return }
+        let monitorsWebsites = !(store.targets?.websites.isEmpty ?? true)
         enforce()
-        guard !targets.websites.isEmpty else { return }
-        monitor = Timer.scheduledTimer(withTimeInterval: Self.tick, repeats: true) { [weak self] _ in self?.enforce() }
+        guard current.remainingSeconds != nil || monitorsWebsites else { return }
+        monitor = Timer.scheduledTimer(withTimeInterval: Self.tick, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            guard let session = self.store.current else { self.complete(); return }
+            if !self.editing { self.updateCountdown(session) }
+            if monitorsWebsites { self.enforce() }
+        }
     }
 
     @objc private func enforce() {
-        guard let session = store.current else { monitor?.invalidate(); monitor = nil; return }
+        guard let session = store.current else { return }
         guard !session.paused, let app = NSWorkspace.shared.frontmostApplication, app != .current,
               let id = app.bundleIdentifier, let targets = store.targets else { return }
         let target = targets.blocked(application: id) {
@@ -229,15 +285,14 @@ final class FocusPanel: NSObject, NSWindowDelegate {
                 let message = AXIsProcessTrusted() ? "This window does not expose a website address." : "Website blocking needs Accessibility permission."
                 if blockedTitle.stringValue != message {
                     blockedTitle.stringValue = message
-                    if panel.isVisible { display(session) }
+                    if panel.isVisible && !editing { display(session) }
                 }
             }
             return host
         }
         guard let target, NSWorkspace.shared.frontmostApplication == app, app.hide() else { return }
         blockedTitle.stringValue = "Blocked during this session: " + target
-        display(session)
-        panel.orderFrontRegardless()
+        if !editing && !store.inMenuBar { display(session); panel.orderFrontRegardless() }
     }
 
     private func display(_ session: FocusProgress) {
@@ -250,27 +305,56 @@ final class FocusPanel: NSObject, NSWindowDelegate {
         submit.action = #selector(complete)
         pauseButton.title = session.paused ? "Resume Session" : "Pause Session"
         stack.addArrangedSubview(NSStackView(views: [pauseButton, submit]))
+        let editButton = NSButton(title: FocusStore.editTitle, target: self, action: #selector(edit))
+        let moveButton = NSButton(title: store.inMenuBar ? Self.detachTitle : Self.moveTitle, target: self, action: #selector(togglePlacement))
+        stack.addArrangedSubview(NSStackView(views: [editButton, moveButton]))
+        syncMenu(session)
         if !blockedTitle.stringValue.isEmpty { stack.addArrangedSubview(blockedTitle) }
         updateCountdown(session)
-        if !session.paused, session.remainingSeconds != nil {
-            timer = Timer.scheduledTimer(withTimeInterval: Self.tick, repeats: true) { [weak self] _ in
-                guard let self else { return }
-                if let session = self.store.current { self.updateCountdown(session) }
-                else { self.form(message: "Focus session complete.") }
-            }
+    }
+
+    @objc private func togglePlacement() {
+        guard let current = store.current else { complete(); return }
+        store.inMenuBar.toggle()
+        if store.inMenuBar { display(current); panel.orderOut(nil) } else { show() }
+    }
+
+    private func removeMenu() {
+        if let status { NSStatusBar.system.removeStatusItem(status) }
+        status = nil
+    }
+
+    private func syncMenu(_ session: FocusProgress) {
+        guard store.inMenuBar else { removeMenu(); return }
+        let item = status ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        status = item
+        item.button?.toolTip = session.goal
+        item.button?.image = NSImage(systemSymbolName: "scope", accessibilityDescription: "Focus")
+        item.button?.imagePosition = .imageLeading
+        let menu = NSMenu()
+        menu.addItem(withTitle: session.goal, action: nil, keyEquivalent: "")
+        menu.addItem(.separator())
+        let actions: [(String, Selector)] = [(FocusStore.editTitle, #selector(edit)), (pauseButton.title, #selector(togglePause)),
+            (Self.detachTitle, #selector(togglePlacement)), (Self.completeTitle, #selector(complete))]
+        for (title, selector) in actions {
+            menu.addItem(withTitle: title, action: selector, keyEquivalent: "").target = self
         }
+        item.menu = menu
     }
 
     private func updateCountdown(_ session: FocusProgress) {
         let time = session.remainingSeconds.flatMap { formatter.string(from: TimeInterval($0)) } ?? Self.noLimit
         countdown.stringValue = session.paused ? "Paused · " + time : time
+        status?.button?.title = countdown.stringValue
     }
 
     @objc private func complete() {
         store.complete()
+        editing = false
+        removeMenu()
         watch()
         form(message: "Focus session complete.")
     }
 
-    func windowWillClose(_ notification: Notification) { reset() }
+    func windowWillClose(_ notification: Notification) { editing = false; reset() }
 }

@@ -16,6 +16,7 @@ struct FocusPlan {
 pub struct FocusProgress {
     pub goal: String,
     pub paused: bool,
+    pub minutes: Option<u16>,
     pub remaining_seconds: Option<u64>,
 }
 
@@ -43,6 +44,7 @@ impl FocusPlan {
         Some(FocusProgress {
             goal: self.goal.clone(),
             paused: self.paused_at.is_some(),
+            minutes: self.minutes,
             remaining_seconds,
         })
     }
@@ -65,6 +67,16 @@ pub fn restore_focus(saved: String, now: i64) -> Option<FocusProgress> {
     serde_json::from_str::<FocusPlan>(&saved)
         .ok()?
         .progress(now)
+}
+
+#[uniffi::export]
+pub fn edit_focus(saved: String, goal: String, minutes: Option<u16>, now: i64) -> Option<String> {
+    let mut plan: FocusPlan = serde_json::from_str(&saved).ok()?;
+    plan.progress(now)?;
+    plan.goal = goal.trim().into();
+    plan.minutes = minutes;
+    plan.progress(now)?;
+    serde_json::to_string(&plan).ok()
 }
 
 #[uniffi::export]
