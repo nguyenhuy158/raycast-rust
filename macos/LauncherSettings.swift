@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import UniformTypeIdentifiers
 
 final class LauncherSettings: NSObject, NSWindowDelegate {
     static let title = "Settings"
@@ -9,7 +10,12 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private static let invalidHint = "Include Control, Option or Command, or press a function key."
     private static let inset: CGFloat = 22
     private static let spacing: CGFloat = 12
-    private static let size = NSSize(width: 475, height: 150)
+    private static let size = NSSize(width: 490, height: 275)
+    private let history: ClipboardHistory
+    private let clipboardRecording = NSButton(checkboxWithTitle: "Record clipboard history", target: nil, action: nil)
+    private let clipboardStatus = NSTextField(labelWithString: "")
+    private let exclusions = NSPopUpButton()
+    private let removeExclusion = NSButton(title: "Remove", target: nil, action: nil)
     private let binding: GlobalShortcut
     private let didChange: () -> Void
     private let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -18,7 +24,8 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private let hint = NSTextField(wrappingLabelWithString: instructions)
     private var monitor: Any?
 
-    init(binding: GlobalShortcut, didChange: @escaping () -> Void) {
+    init(binding: GlobalShortcut, history: ClipboardHistory, didChange: @escaping () -> Void) {
+        self.history = history
         self.binding = binding
         self.didChange = didChange
         super.init()
@@ -36,7 +43,20 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         hint.textColor = .secondaryLabelColor
         let row = NSStackView(views: [NSTextField(labelWithString: Self.shortcutLabel), record, reset])
         row.spacing = Self.spacing
-        let stack = NSStackView(views: [row, hint])
+        clipboardRecording.target = self
+        clipboardRecording.action = #selector(changeRecording)
+        clipboardStatus.textColor = .secondaryLabelColor
+        let recordingRow = NSStackView(views: [clipboardRecording, clipboardStatus])
+        let excludedLabel = NSTextField(labelWithString: "Excluded applications")
+        exclusions.setAccessibilityLabel("Excluded applications")
+        let add = NSButton(title: "Add App…", target: self, action: #selector(addExclusion))
+        removeExclusion.target = self
+        removeExclusion.action = #selector(removeSelectedExclusion)
+        let excludeRow = NSStackView(views: [exclusions, add, removeExclusion])
+        let sourceHint = NSTextField(wrappingLabelWithString: "Checks the source app when supplied and the frontmost app at capture. Background copies can have no source.")
+        sourceHint.textColor = .secondaryLabelColor
+        sourceHint.preferredMaxLayoutWidth = Self.size.width - Self.inset * 2
+        let stack = NSStackView(views: [row, hint, recordingRow, excludedLabel, excludeRow, sourceHint])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = Self.spacing
@@ -49,11 +69,55 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
                 stack.centerYAnchor.constraint(equalTo: content.centerYAnchor)
             ])
         }
+        refreshClipboard()
         panel.center()
         display()
     }
 
+    func refreshClipboard() {
+        clipboardRecording.state = history.active ? .on : .off
+        clipboardStatus.stringValue = history.active ? "Recording" : "Paused"
+        let selected = exclusions.titleOfSelectedItem
+        exclusions.removeAllItems()
+        exclusions.addItems(withTitles: history.excludedApplications)
+        if let selected { exclusions.selectItem(withTitle: selected) }
+        removeExclusion.isEnabled = !history.excludedApplications.isEmpty
+        exclusions.isEnabled = removeExclusion.isEnabled
+        if !exclusions.isEnabled { exclusions.addItem(withTitle: "No excluded applications") }
+    }
+
+    @objc private func changeRecording() {
+        history.setRecording(clipboardRecording.state == .on)
+        refreshClipboard()
+    }
+
+    @objc private func addExclusion() {
+        let chooser = NSOpenPanel()
+        chooser.title = "Exclude Application"
+        chooser.allowedContentTypes = [.applicationBundle]
+        chooser.directoryURL = FileManager.default.urls(for: .applicationDirectory, in: .localDomainMask).first
+        chooser.canChooseDirectories = false
+        chooser.canChooseFiles = true
+        chooser.beginSheetModal(for: panel) { [weak self] response in
+            guard let self, response == .OK, let url = chooser.url else { return }
+            guard let id = Bundle(url: url)?.bundleIdentifier else {
+                self.clipboardStatus.stringValue = "This app has no bundle identifier."
+                return
+            }
+            self.history.setExcluded(id, excluded: true)
+            self.refreshClipboard()
+            self.exclusions.selectItem(withTitle: id)
+        }
+    }
+
+    @objc private func removeSelectedExclusion() {
+        guard let id = exclusions.titleOfSelectedItem else { return }
+        history.setExcluded(id, excluded: false)
+        refreshClipboard()
+    }
+
     func show() {
+        refreshClipboard()
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(record)
