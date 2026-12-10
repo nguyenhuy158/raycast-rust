@@ -29,7 +29,7 @@ The 13 features below follow the [Raycast homepage footer](https://www.raycast.c
 - [ ] [Clipboard History](https://www.raycast.com/core-features/clipboard-history)
 - [ ] [Window Management](https://www.raycast.com/core-features/window-management)
 - [ ] [Snippets](https://www.raycast.com/core-features/snippets) — Create Snippet saves a name, multiline text and an optional keyword. Search Snippets supports copy, paste, edit and delete. Use Actions → Enable Keyword Expansion for accessible editable fields. A snippet with keyword `td` and text `{date format="yyyyMMdd"}_` expands to the local date followed by an underscore. Rich text, sharing and additional placeholders remain open.
-- [ ] [File Search](https://www.raycast.com/core-features/file-search)
+- [ ] [File Search](https://www.raycast.com/core-features/file-search) — Search Files queries the local Spotlight index by name in the home folder and Applications. Results show kind, size, modification date and the selected parent folder. Return opens the selected item. Actions → Show in Finder reveals it. Inline root results, recent files, configurable scopes, ignore files, content search and Quick Look remain open.
 - [ ] [Quicklinks](https://www.raycast.com/core-features/quicklinks)
 - [ ] [Calculator](https://www.raycast.com/core-features/calculator) — arithmetic and currency conversions are available in root search. Dated reference rates are cached for offline use. Time, calendar and physical unit conversions remain open.
 - [ ] [Calendar](https://www.raycast.com/core-features/calendar)
