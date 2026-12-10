@@ -12,6 +12,13 @@ private enum Layout {
     static let cellID = NSUserInterfaceItemIdentifier("application")
 }
 
+private enum PackageAction {
+    static let title = "Show Package Contents"
+    static let directory = "Contents"
+    static let key = "i"
+    static let modifiers: NSEvent.ModifierFlags = [.option, .command]
+}
+
 private class LauncherPanel: NSPanel {
     let filePreview = FilePreview()
     override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { !filePreview.urls.isEmpty }
@@ -550,6 +557,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             toggleFavorite()
             return true
         }
+        if case .application = selectedResult {
+            let modifiers = NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if key == kVK_ANSI_I, modifiers == PackageAction.modifiers { showPackageContents(); return true }
+            if [kVK_Return, kVK_ANSI_KeypadEnter].contains(key), modifiers == .command { revealSelection(); return true }
+        }
         if browsingSchedule, [kVK_Return, kVK_ANSI_KeypadEnter].contains(key), NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
             joinSelectedEvent()
             return true
@@ -701,9 +713,18 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         } else if application(at: table.selectedRow) == nil {
             choices = [("Open Command", #selector(openSelection))]
         } else {
-            choices = [("Open Application", #selector(openSelection)), (FileViewer.revealTitle(), #selector(revealSelection))]
+            choices = [("Open Application", #selector(openSelection)), (FileViewer.revealTitle(), #selector(revealSelection)),
+                       (PackageAction.title, #selector(showPackageContents))]
         }
-        for (title, action) in choices { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self }
+        for (title, action) in choices {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            if action == #selector(revealSelection) { item.keyEquivalent = "\r" }
+            if action == #selector(showPackageContents) {
+                item.keyEquivalent = PackageAction.key
+                item.keyEquivalentModifierMask = PackageAction.modifiers
+            }
+        }
         if let id = selectedResult.flatMap(favoriteID) {
             let title = favorites.ids.contains(id) ? Favorites.removeTitle : Favorites.addTitle
             let item = menu.addItem(withTitle: title, action: #selector(toggleFavorite), keyEquivalent: Favorites.shortcut)
@@ -723,6 +744,17 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             self.closeActions()
             if let item, let action = item.action { NSApp.sendAction(action, to: self, from: item) }
         }
+    }
+
+    @objc private func showPackageContents() {
+        guard let app = application(at: table.selectedRow) else { return }
+        let contents = URL(fileURLWithPath: app.path).appendingPathComponent(PackageAction.directory, isDirectory: true)
+        guard (try? contents.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
+              NSWorkspace.shared.open(contents) else {
+            footer.stringValue = "Could not open the package contents of " + app.name
+            return
+        }
+        dismiss()
     }
 
     @objc private func revealSelection() {
