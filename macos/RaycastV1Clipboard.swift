@@ -55,13 +55,18 @@ struct V1ClipboardPreview {
         }
         guard !entries.isEmpty else { return 0 }
         let files = FileManager.default
+        let privateDirectory: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        try files.createDirectory(at: backupDirectory, withIntermediateDirectories: true, attributes: privateDirectory)
+        let backup = backupDirectory.appendingPathComponent(UUID().uuidString)
+        let destination: URL
         if files.fileExists(atPath: history.archive.path) {
-            let privateDirectory: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
-            try files.createDirectory(at: backupDirectory, withIntermediateDirectories: true, attributes: privateDirectory)
-            let backup = backupDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("plist")
-            try files.copyItem(at: history.archive, to: backup)
-            try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backup.path)
+            destination = backup.appendingPathExtension("plist")
+            try files.copyItem(at: history.archive, to: destination)
+        } else {
+            destination = backup.appendingPathExtension("empty.plist")
+            try PropertyListEncoder().encode([ClipboardEntry]()).write(to: destination, options: .atomic)
         }
+        try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
         return try history.mergeImported(entries)
     }
 }
