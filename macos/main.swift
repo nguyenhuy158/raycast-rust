@@ -21,6 +21,7 @@ private class LauncherPanel: NSPanel {
 }
 
 private enum SearchResult {
+    case systemCommand(SystemCommand)
     case windowCommand(WindowCommand)
     case scheduleCommand, calendarEnable, calendarSettings, calendarEvent(ScheduleEvent)
     case fileCommand, file(FoundFile)
@@ -73,6 +74,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private var browsingEmoji = false
     private var browsingHistory = false
     private let clipboardTypes = NSPopUpButton()
+    private static let systemQueue = DispatchQueue(label: "raycast.system-commands", qos: .userInitiated)
+    private var runningSystemCommand = false
     private let windowManager = WindowManager()
     private var pasteTarget: NSRunningApplication?
     private let panel = LauncherPanel(contentRect: NSRect(origin: .zero, size: Layout.size),
@@ -339,6 +342,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 matches.insert(contentsOf: found, at: 0)
                 if Quicklink.createTitle.localizedCaseInsensitiveContains(query) { matches.insert(.createQuicklink, at: 0) }
             }
+            let system = SystemCommand.allCases.filter {
+                query.isEmpty || ($0.rawValue + " " + SystemCommand.category).localizedCaseInsensitiveContains(query)
+            }.map(SearchResult.systemCommand)
+            if query.isEmpty { matches.append(contentsOf: system) } else { matches.insert(contentsOf: system, at: 0) }
             let windows = WindowCommand.allCases.filter {
                 query.isEmpty || ($0.rawValue + " " + WindowCommand.category).localizedCaseInsensitiveContains(query)
             }.map(SearchResult.windowCommand)
@@ -438,7 +445,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         footer.toolTip = nil
         switch selectedResult {
         case .calculation: openButton.title = CalculatorAnswer.copyTitle + "  ↵"
-        case .windowCommand: openButton.title = "Run Command  ↵"
+        case .systemCommand, .windowCommand: openButton.title = "Run Command  ↵"
         case .calendarEvent: openButton.title = "Open Event  ↵"
         case .calendarEnable: openButton.title = "Enable Access  ↵"
         case .calendarSettings: openButton.title = "Open Settings  ↵"
@@ -562,6 +569,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case let .application(index): return application(index: index).map { .application($0.path) }
         case let .quicklink(link): return .quicklink(link.name, link.target, link.application)
         case let .snippet(item): return .snippet(item.id)
+        case let .systemCommand(command): return .system(command.rawValue)
         case let .windowCommand(command): return .window(command.rawValue)
         case .scheduleCommand: return .mySchedule
         case .fileCommand: return .searchFiles
@@ -644,6 +652,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
             items.append((history.active ? "Pause Recording" : "Start Recording", #selector(toggleCapture)))
             choices = items
+        } else if case let .systemCommand(command) = selectedResult {
+            choices = [(command.rawValue, #selector(openSelection))]
         } else if case let .windowCommand(command) = selectedResult {
             choices = [(command.rawValue, #selector(openSelection))]
         } else if case .calculation = selectedResult {
@@ -788,6 +798,25 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             guard schedule.access == .available else { schedule.reload(); return }
             if let url = event.calendarURL, NSWorkspace.shared.open(url) { dismiss() }
             else { footer.stringValue = "Could not open the event in Calendar." }
+            return
+        }
+        if case let .systemCommand(command) = selectedResult {
+            guard !runningSystemCommand else {
+                footer.stringValue = "A system command is running…"
+                return
+            }
+            runningSystemCommand = true
+            Self.systemQueue.async {
+                let result = Result { try command.run() }
+                DispatchQueue.main.async {
+                    self.runningSystemCommand = false
+                    guard case .systemCommand(command) = self.selectedResult else { return }
+                    switch result {
+                    case .success: self.dismiss()
+                    case let .failure(error): self.footer.stringValue = error.localizedDescription; self.footer.toolTip = error.localizedDescription
+                    }
+                }
+            }
             return
         }
         if case let .windowCommand(command) = selectedResult {
@@ -992,6 +1021,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         let type: String
         let icon: NSImage?
         switch matches[row] {
+        case let .systemCommand(command):
+            title = command.rawValue
+            type = "Command"
+            icon = NSImage(systemSymbolName: command.symbol, accessibilityDescription: nil)
         case let .windowCommand(command):
             title = command.rawValue
             type = WindowCommand.category
@@ -1032,7 +1065,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             ])
             return container
         case let .queryAction(action):
-            title = action.rawValue + "   " + action.source
+            title = action.rawValue
             type = action == .google ? "Quicklink" : "Command"
             icon = NSImage(systemSymbolName: action.symbol, accessibilityDescription: nil)
         case .application:
@@ -1116,9 +1149,15 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
             ])
         }
-        if case let .queryAction(action) = matches[row] {
-            let display = NSMutableAttributedString(string: action.rawValue + "   ")
-            display.append(NSAttributedString(string: action.source, attributes: [.foregroundColor: NSColor.secondaryLabelColor]))
+        let source: String?
+        switch matches[row] {
+        case let .queryAction(action): source = action.source
+        case .systemCommand: source = SystemCommand.category
+        default: source = nil
+        }
+        if let source {
+            let display = NSMutableAttributedString(string: title + "   ")
+            display.append(NSAttributedString(string: source, attributes: [.foregroundColor: NSColor.secondaryLabelColor]))
             cell.textField?.attributedStringValue = display
         } else {
             cell.textField?.stringValue = title
