@@ -25,6 +25,8 @@ private enum SearchResult {
     case queryHeading(String)
     case queryAction(QueryAction)
     case application(UInt64)
+    case createSnippet, searchSnippets(String)
+    case snippet(Snippet)
     case clipboardCommand
     case createQuicklink
     case quicklink(Quicklink)
@@ -51,6 +53,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private static let captureKey = "clipboardCaptureEnabled"
     private let history = ClipboardHistory(archive: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Raycast Rust/PinnedClipboard.plist"))
+    private var snippetEditor: SnippetEditor?
+    private let snippetLibrary = SnippetLibrary()
+    private lazy var snippetExpansion = SnippetExpansion(snippetLibrary)
+    private var browsingSnippets = false
     private var browsingEmoji = false
     private var browsingHistory = false
     private let clipboardTypes = NSPopUpButton()
@@ -94,6 +100,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             if let id, let index = self.matches.firstIndex(where: { if case let .clip(entry) = $0 { return entry.id == id }; return false }) { self.select(index) }
         }
         if UserDefaults.standard.bool(forKey: Self.captureKey) { history.start() }
+        if UserDefaults.standard.bool(forKey: SnippetLibrary.expansionKey) { _ = snippetExpansion.start() }
         configureContent()
         panel.center()
         registerShortcut()
@@ -202,6 +209,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { note.save() ? .terminateNow : .terminateCancel }
 
     func applicationWillTerminate(_ notification: Notification) {
+        snippetExpansion.stop()
         if let hotKey { UnregisterEventHotKey(hotKey) }
         if let handler { RemoveEventHandler(handler) }
     }
@@ -217,6 +225,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private func show() {
         if let front = NSWorkspace.shared.frontmostApplication, front != .current { pasteTarget = front }
+        snippetEditor?.removeFromSuperview()
+        snippetEditor = nil
+        browsingSnippets = false
         browsingEmoji = false
         browsingHistory = false
         field.placeholderString = "Search applications and commands…"
@@ -238,7 +249,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         let query = field.stringValue
         var calculatorStatus: String?
         clipboardTypes.isHidden = !browsingHistory
-        if browsingEmoji {
+        if browsingSnippets {
+            matches = snippetLibrary.items.filter { $0.matches(query) }.map(SearchResult.snippet)
+        } else if browsingEmoji {
             matches = searchEmoji(query: query).map(SearchResult.emoji)
         } else if browsingHistory {
             let kind = clipboardTypes.titleOfSelectedItem.flatMap(ClipboardKind.init(rawValue:))
@@ -256,6 +269,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
             if query.isEmpty { matches.append(.emojiCommand) }
             else if Self.emojiTitle.localizedCaseInsensitiveContains(query) { matches.insert(.emojiCommand, at: 0) }
+            for (title, result) in [(Snippet.createTitle, SearchResult.createSnippet), (Snippet.searchTitle, .searchSnippets(""))] {
+                if query.isEmpty { matches.append(result) }
+                else if title.localizedCaseInsensitiveContains(query) { matches.insert(result, at: 0) }
+            }
             if query.isEmpty { matches.append(.notesCommand) }
             else if FloatingNote.title.localizedCaseInsensitiveContains(query) { matches.insert(.notesCommand, at: 0) }
             if query.isEmpty { matches.append(.clipboardCommand) }
@@ -274,6 +291,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 matches.append(.queryHeading("Use “" + query + "” with…"))
                 matches.append(contentsOf: QueryAction.allCases.map(SearchResult.queryAction))
+                if !Snippet.searchTitle.localizedCaseInsensitiveContains(query) { matches.append(.searchSnippets(query)) }
             }
         }
         table.reloadData()
@@ -287,7 +305,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             section.stringValue = Self.emojiTitle
             footer.stringValue = matches.isEmpty ? "No matching emoji" : (canInsert ? "Return to insert · Esc to go back" : "Copy, then paste in your destination app")
         }
-        actions.isEnabled = browsingHistory || !matches.isEmpty
+        if browsingSnippets {
+            section.stringValue = Snippet.searchTitle
+            footer.stringValue = matches.isEmpty ? "Create a snippet from Actions" : "Esc to return"
+        }
+        actions.isEnabled = browsingSnippets || browsingHistory || !matches.isEmpty
         openButton.isEnabled = !matches.isEmpty || (browsingHistory && !history.active)
         updatePrimaryAction()
     }
@@ -308,6 +330,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .calculation: openButton.title = CalculatorAnswer.copyTitle + "  ↵"
         case .queryHeading: openButton.title = ""
         case .queryAction(let action): openButton.title = action.rawValue + "  ↵"
+        case .snippet: openButton.title = canInsert ? "Paste Snippet  ↵" : "Copy Snippet  ↵"
+        case .createSnippet, .searchSnippets: openButton.title = "Open Command  ↵"
         case .emoji: openButton.title = canInsert ? "Insert Emoji  ↵" : "Copy Emoji  ↵"
         case .application: openButton.title = "Open Application  ↵"
         case .quicklink: openButton.title = "Open Quicklink  ↵"
@@ -346,6 +370,14 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     private func handleKey(_ key: Int) -> Bool {
+        if let editor = snippetEditor {
+            if key == kVK_Escape { editor.cancel(); return true }
+            if [kVK_Return, kVK_ANSI_KeypadEnter].contains(key), NSApp.currentEvent?.modifierFlags.contains(.command) == true {
+                editor.submit()
+                return true
+            }
+            return false
+        }
         if browsingHistory, key == kVK_ANSI_P, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
             clipboardTypes.performClick(nil)
             return true
@@ -366,7 +398,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         switch key {
         case kVK_Escape:
-            if browsingHistory || browsingEmoji { show() } else { dismiss() }
+            if browsingHistory || browsingEmoji || browsingSnippets { show() } else { dismiss() }
         case kVK_Return, kVK_ANSI_KeypadEnter: openSelection()
         case kVK_UpArrow: select(table.selectedRow - 1)
         case kVK_DownArrow: select(table.selectedRow + 1)
@@ -387,7 +419,16 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     @objc private func showActions() {
         let menu = NSMenu()
         let choices: [(String, Selector)]
-        if browsingHistory {
+        if browsingSnippets {
+            var items: [(String, Selector)] = []
+            if case .snippet = selectedResult {
+                if canInsert { items.append(("Paste Snippet", #selector(openSelection))) }
+                items += [("Copy Snippet", #selector(copySnippet)), ("Edit Snippet…", #selector(editSnippet)), ("Delete Snippet…", #selector(deleteSnippet))]
+            }
+            items.append((Snippet.createTitle, #selector(createSnippet)))
+            items.append((UserDefaults.standard.bool(forKey: SnippetLibrary.expansionKey) ? "Disable Keyword Expansion" : "Enable Keyword Expansion", #selector(toggleSnippetExpansion)))
+            choices = items
+        } else if browsingHistory {
             var items: [(String, Selector)] = []
             if let entry = selectedClip {
                 menu.addItem(withTitle: "Paste Entry", action: #selector(openSelection), keyEquivalent: "").target = self
@@ -484,6 +525,15 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             else { footer.stringValue = "Could not open " + action.rawValue }
             return
         }
+        if case let .searchSnippets(query) = selectedResult {
+            showSnippets(query)
+            return
+        }
+        if case .createSnippet = selectedResult { createSnippet(); return }
+        if case .snippet = selectedResult {
+            if copySnippetValue(), canInsert { pasteIntoTarget() }
+            return
+        }
         if case .createQuicklink = selectedResult { createQuicklink(); return }
         if case let .quicklink(link) = selectedResult {
             let query = Quicklink.input("Search term")
@@ -530,6 +580,60 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         guard let app = application(at: table.selectedRow) else { return }
         if NSWorkspace.shared.open(URL(fileURLWithPath: app.path)) { dismiss() }
         else { footer.stringValue = "Could not open " + app.name }
+    }
+
+    private func showSnippets(_ query: String) {
+        browsingSnippets = true
+        field.stringValue = query
+        field.placeholderString = "Search snippets by name, keyword or text…"
+        refresh()
+        panel.makeFirstResponder(field)
+    }
+
+    @objc private func createSnippet() { showSnippetEditor(nil) }
+
+    @objc private func editSnippet() {
+        if case let .snippet(item) = selectedResult { showSnippetEditor(item) }
+    }
+
+    private func showSnippetEditor(_ item: Snippet?) {
+        guard let container = panel.contentView else { return }
+        snippetEditor = SnippetEditor(existing: item, library: snippetLibrary, in: container) { [weak self] saved in
+            guard let self else { return }
+            self.snippetEditor?.removeFromSuperview()
+            self.snippetEditor = nil
+            if let saved { self.showSnippets(saved.name) } else { self.panel.makeFirstResponder(self.field) }
+        }
+    }
+
+    @objc private func deleteSnippet() {
+        guard case let .snippet(item) = selectedResult else { return }
+        let confirm = NSAlert()
+        confirm.messageText = "Delete “" + item.name + "”?"
+        confirm.addButton(withTitle: "Cancel")
+        confirm.addButton(withTitle: "Delete")
+        guard confirm.runModal() == .alertSecondButtonReturn else { return }
+        do { try snippetLibrary.remove(item.id); refresh() } catch { footer.stringValue = error.localizedDescription }
+    }
+
+    @objc private func copySnippet() { _ = copySnippetValue() }
+
+    private func copySnippetValue() -> Bool {
+        guard case let .snippet(item) = selectedResult else { return false }
+        NSPasteboard.general.clearContents()
+        let copied = NSPasteboard.general.setString(item.render(), forType: .string)
+        footer.stringValue = copied ? "Snippet copied" : "Copy failed"
+        return copied
+    }
+
+    @objc private func toggleSnippetExpansion() {
+        if UserDefaults.standard.bool(forKey: SnippetLibrary.expansionKey) { snippetExpansion.stop() }
+        else if !snippetExpansion.start() {
+            footer.stringValue = "Allow Accessibility in System Settings, then enable expansion again."
+            return
+        }
+        UserDefaults.standard.set(snippetExpansion.active, forKey: SnippetLibrary.expansionKey)
+        footer.stringValue = snippetExpansion.active ? "Keyword expansion enabled" : "Keyword expansion disabled"
     }
 
     private var canInsert: Bool { pasteTarget?.isTerminated == false && AXIsProcessTrusted() }
@@ -636,6 +740,14 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             title = item.glyph + "  " + item.name
             type = "Emoji"
             icon = nil
+        case .createSnippet, .searchSnippets:
+            if case .createSnippet = matches[row] { title = Snippet.createTitle } else { title = Snippet.searchTitle }
+            icon = NSImage(systemSymbolName: "text.badge.plus", accessibilityDescription: nil)
+            type = "Command"
+        case let .snippet(item):
+            title = item.name
+            icon = NSImage(systemSymbolName: "text.quote", accessibilityDescription: nil)
+            type = item.keyword.isEmpty ? "Snippet" : item.keyword
         case .emojiCommand:
             title = Self.emojiTitle
             type = "Command"
