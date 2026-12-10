@@ -3,6 +3,7 @@ mod catalog;
 mod file_search;
 mod focus;
 mod snippets;
+mod windows;
 
 use std::sync::Arc;
 
