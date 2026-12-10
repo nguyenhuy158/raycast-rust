@@ -246,8 +246,9 @@ final class Schedule {
         }
     }
 
-    func reload(message: String? = nil) {
-        clear()
+    func reload(message: String? = nil, keepingSnapshot: Bool = false) {
+        if keepingSnapshot && access == .available { generation = UUID() }
+        else { clear() }
         notice = message
         guard access == .available else { changed?(); return }
         let token = generation
@@ -270,6 +271,7 @@ final class Schedule {
                 guard self.generation == token else { return }
                 self.fetching = false
                 if self.access == .available { self.events = events; self.calendars = calendars }
+                else { self.clear() }
                 self.changed?()
             }
         }

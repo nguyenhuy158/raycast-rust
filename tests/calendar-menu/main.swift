@@ -1,0 +1,68 @@
+import AppKit
+import EventKit
+
+let app = NSApplication.shared
+let suite = UUID().uuidString
+let defaults = UserDefaults(suiteName: suite)!
+defer { defaults.removePersistentDomain(forName: suite) }
+var now = Date()
+let conference = URL(string: "https://meet.google.com/abc-defg-hij")!
+let unsafe = URL(string: "https://meet.google.com.evil.test/abc-defg-hij")!
+func event(_ id: String, _ begins: TimeInterval, _ ends: TimeInterval, _ link: URL?) -> ScheduleEvent {
+    ScheduleEvent(id: id, title: id, start: now.addingTimeInterval(begins), end: now.addingTimeInterval(ends), allDay: false, meeting: link)
+}
+let fixtures = [event("Expired", -120, -60, conference), event("Ongoing", -5, 5, conference),
+                event("Planning", 60, 120, conference), event("Ordinary", 180, 220, nil), event("Other link", 250, 280, unsafe)]
+final class Source: ScheduleSource {
+    var reads = 0
+    var status: EKAuthorizationStatus { if #available(macOS 14, *) { return .fullAccess }; return .authorized }
+    func request(_ completion: @escaping (Bool, Error?) -> Void) { fatalError("Unexpected permission prompt") }
+    func calendars() -> [ScheduleCalendar] { [] }
+    func events(from: Date, until: Date, selected: Set<String>?) -> [ScheduleEvent] {
+        reads += 1
+        return selected?.isEmpty == true ? [] : fixtures
+    }
+    func create(_ draft: ScheduleDraft) throws { fatalError("Unexpected write") }
+}
+let source = Source()
+let schedule = Schedule(defaults: defaults, source: source)
+var opened: [URL] = []
+let controller = CalendarMenu(schedule: schedule, defaults: defaults, clock: { now }, open: { opened.append($0); return true }, showAgenda: {})
+let menu = NSMenu()
+func rows() -> [NSMenuItem] { controller.menuNeedsUpdate(menu); return menu.items.filter { $0.representedObject is ScheduleEvent } }
+func click(_ item: NSMenuItem) { if let action = item.action { app.sendAction(action, to: item.target, from: item) } }
+func loaded() {
+    let deadline = Date().addingTimeInterval(3)
+    while schedule.fetching && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+    precondition(!schedule.fetching)
+}
+controller.start()
+controller.setEnabled(true)
+precondition(!controller.enabled && !controller.showing && source.reads == 0 && rows().isEmpty)
+schedule.enable()
+loaded()
+precondition(!controller.enabled && rows().isEmpty)
+defaults.set(true, forKey: "calendarMenuEnabled")
+schedule.reload(keepingSnapshot: true)
+precondition(schedule.fetching && !rows().isEmpty)
+loaded()
+let meetings = rows()
+precondition(meetings.count == 2 && meetings[0].title.hasPrefix("Join Ongoing"))
+click(meetings[1])
+precondition(opened == [conference])
+now = now.addingTimeInterval(10)
+click(meetings[0])
+precondition(opened.count == 1)
+defaults.set(false, forKey: "calendarMenuOnlyMeetings")
+let all = rows()
+precondition(all.count == 3)
+click(all.last!)
+precondition(opened.count == 2 && opened.last?.scheme == "ical")
+schedule.select([])
+loaded()
+precondition(rows().isEmpty)
+click(meetings[1])
+precondition(opened.count == 2)
+controller.setEnabled(false)
+precondition(!controller.enabled && !controller.showing)
+print("Calendar menu opt-in, conference filtering, safe join, stale rows, selected calendars and privacy reset passed")
