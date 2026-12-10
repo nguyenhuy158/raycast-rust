@@ -1,6 +1,6 @@
 # Raycast feature checklist for macOS
 
-Updated for Raycast Rust 0.12.0 on 2026-12-10. The reference for screen layout was the locally installed Raycast 1.104.39. The feature inventory uses the current [Raycast Manual](https://manual.raycast.com/), which also describes newer versions. Scope covers the desktop launcher, bundled tools, extensions and AI at the feature level. Individual Store extensions, iOS features, billing and enterprise administration are outside this inventory.
+Updated for Raycast Rust 0.13.0 on 2026-12-10. The reference for screen layout was the locally installed Raycast 1.104.39. The feature inventory uses the current [Raycast Manual](https://manual.raycast.com/), which also describes newer versions. Scope covers the desktop launcher, bundled tools, extensions and AI at the feature level. Individual Store extensions, iOS features, billing and enterprise administration are outside this inventory.
 
 ## Comparing a feature on macOS
 
@@ -50,9 +50,9 @@ See the [MVP acceptance checklist](mvp.md) for runtime evidence.
 
 | Raycast feature | Available in the port | Remaining |
 | --- | --- | --- |
-| [Root search](https://manual.raycast.com/search-bar) | Apps, commands, quicklinks and query actions for file search, Google and Dictionary | Additional providers, favorites and suggestions |
+| [Root search](https://manual.raycast.com/search-bar) | Favorites, apps, commands, quicklinks and query actions for file search, Google and Dictionary | Additional providers and suggestions |
 | [Applications](https://manual.raycast.com/applications) | Find, open, reveal in Finder | Additional management actions and preferences |
-| [Action Panel](https://manual.raycast.com/action-panel) | Searchable in-launcher panel with fuzzy action matching, keyboard navigation and contextual clipboard shortcuts | Command configuration submenus, favorites and additional actions |
+| [Action Panel](https://manual.raycast.com/action-panel) | Searchable in-launcher panel with fuzzy action matching, keyboard navigation, favorite toggles and contextual clipboard shortcuts | Command configuration submenus and additional actions |
 | [Keyboard shortcuts](https://manual.raycast.com/keyboard-shortcuts) | Toggle, arrows, Return, Escape and application actions | Broader command navigation |
 
 ## Launcher settings and navigation

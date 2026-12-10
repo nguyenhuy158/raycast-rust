@@ -13,9 +13,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.12.0</string>
+	<string>0.13.0</string>
 	<key>CFBundleVersion</key>
-	<string>13</string>
+	<string>14</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>My Schedule reads upcoming calendar events so you can open events and join meetings.</string>
 	<key>NSCalendarsUsageDescription</key>
