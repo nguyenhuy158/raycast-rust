@@ -125,9 +125,10 @@ final class NativeScheduleSource: ScheduleSource {
 
     func calendars() -> [ScheduleCalendar] {
         let preferred = store.defaultCalendarForNewEvents?.calendarIdentifier
-        return store.calendars(for: .event).map {
-            ScheduleCalendar(id: $0.calendarIdentifier, name: $0.title + " · " + $0.source.title,
-                             writable: $0.allowsContentModifications, preferred: $0.calendarIdentifier == preferred)
+        return store.calendars(for: .event).map { calendar in
+            let name = calendar.source.map { calendar.title + " · " + $0.title } ?? calendar.title
+            return ScheduleCalendar(id: calendar.calendarIdentifier, name: name,
+                                    writable: calendar.allowsContentModifications, preferred: calendar.calendarIdentifier == preferred)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
