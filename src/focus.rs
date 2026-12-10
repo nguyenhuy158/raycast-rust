@@ -8,11 +8,14 @@ struct FocusPlan {
     goal: String,
     minutes: Option<u16>,
     started_at: i64,
+    #[serde(default)]
+    paused_at: Option<i64>,
 }
 
 #[derive(uniffi::Record)]
 pub struct FocusProgress {
     pub goal: String,
+    pub paused: bool,
     pub remaining_seconds: Option<u64>,
 }
 
@@ -25,7 +28,11 @@ impl FocusPlan {
             None => None,
             Some(minutes @ 1..=MAX_MINUTES) => {
                 let duration = i64::from(minutes) * SECONDS_PER_MINUTE;
-                let elapsed = now.saturating_sub(self.started_at).max(0);
+                let elapsed = self
+                    .paused_at
+                    .unwrap_or(now)
+                    .saturating_sub(self.started_at)
+                    .max(0);
                 if elapsed >= duration {
                     return None;
                 }
@@ -35,6 +42,7 @@ impl FocusPlan {
         };
         Some(FocusProgress {
             goal: self.goal.clone(),
+            paused: self.paused_at.is_some(),
             remaining_seconds,
         })
     }
@@ -46,6 +54,7 @@ pub fn start_focus(goal: String, minutes: Option<u16>, now: i64) -> Option<Strin
         goal: goal.trim().into(),
         minutes,
         started_at: now,
+        paused_at: None,
     };
     plan.progress(now)?;
     serde_json::to_string(&plan).ok()
@@ -56,6 +65,23 @@ pub fn restore_focus(saved: String, now: i64) -> Option<FocusProgress> {
     serde_json::from_str::<FocusPlan>(&saved)
         .ok()?
         .progress(now)
+}
+
+#[uniffi::export]
+pub fn set_focus_paused(saved: String, paused: bool, now: i64) -> Option<String> {
+    let mut plan: FocusPlan = serde_json::from_str(&saved).ok()?;
+    plan.progress(now)?;
+    match (plan.paused_at, paused) {
+        (None, true) => plan.paused_at = Some(now.max(plan.started_at)),
+        (Some(start), false) => {
+            plan.started_at = plan
+                .started_at
+                .saturating_add(now.saturating_sub(start).max(0));
+            plan.paused_at = None;
+        }
+        _ => {}
+    }
+    serde_json::to_string(&plan).ok()
 }
 
 #[cfg(test)]
