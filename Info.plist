@@ -17,9 +17,9 @@
 	<key>CFBundleVersion</key>
 	<string>17</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>My Schedule reads upcoming calendar events so you can open events and join meetings.</string>
+	<string>My Schedule reads selected calendars. Create Event saves the events you submit to your chosen calendar.</string>
 	<key>NSCalendarsUsageDescription</key>
-	<string>My Schedule reads upcoming calendar events so you can open events and join meetings.</string>
+	<string>My Schedule reads selected calendars. Create Event saves the events you submit to your chosen calendar.</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Toggle System Appearance uses System Events to switch between light and dark mode.</string>
 	<key>LSUIElement</key>

@@ -65,30 +65,149 @@ enum ScheduleAccess {
     }
 }
 
+struct ScheduleCalendar {
+    let id: String
+    let name: String
+    let writable: Bool
+    let preferred: Bool
+}
+
+struct ScheduleDraft {
+    let title: String
+    let start: Date
+    let end: Date
+    let calendarID: String
+    let meeting: URL?
+
+    init(title: String, start: Date, end: Date, calendarID: String, link: String) throws {
+        self.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !self.title.isEmpty else { throw ScheduleError.title }
+        guard end > start else { throw ScheduleError.date }
+        guard !calendarID.isEmpty else { throw ScheduleError.calendar }
+        self.meeting = ScheduleEvent.conference(URL(string: value))
+        guard value.isEmpty || self.meeting != nil else { throw ScheduleError.link }
+        self.start = start
+        self.end = end
+        self.calendarID = calendarID
+    }
+}
+
+enum ScheduleError: LocalizedError {
+    case title, date, calendar, link, access
+    var errorDescription: String? {
+        switch self {
+        case .title: return "Enter an event title."
+        case .date: return "The end must be after the start."
+        case .calendar: return "Choose a writable calendar."
+        case .link: return "Use a supported HTTPS meeting link or leave it empty."
+        case .access: return "Enable full Calendar access before creating an event."
+        }
+    }
+}
+
+protocol ScheduleSource {
+    var status: EKAuthorizationStatus { get }
+    func request(_ completion: @escaping (Bool, Error?) -> Void)
+    func calendars() -> [ScheduleCalendar]
+    func events(from: Date, until: Date, selected: Set<String>?) -> [ScheduleEvent]
+    func create(_ draft: ScheduleDraft) throws
+}
+
+final class NativeScheduleSource: ScheduleSource {
+    private lazy var store = EKEventStore()
+    var status: EKAuthorizationStatus { EKEventStore.authorizationStatus(for: .event) }
+
+    func request(_ completion: @escaping (Bool, Error?) -> Void) {
+        if #available(macOS 14, *) { store.requestFullAccessToEvents(completion: completion) }
+        else { store.requestAccess(to: .event, completion: completion) }
+    }
+
+    func calendars() -> [ScheduleCalendar] {
+        let preferred = store.defaultCalendarForNewEvents?.calendarIdentifier
+        return store.calendars(for: .event).map { calendar in
+            let name = calendar.source.map { calendar.title + " · " + $0.title } ?? calendar.title
+            return ScheduleCalendar(id: calendar.calendarIdentifier, name: name,
+                                    writable: calendar.allowsContentModifications, preferred: calendar.calendarIdentifier == preferred)
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    func events(from now: Date, until: Date, selected: Set<String>?) -> [ScheduleEvent] {
+        let filtered = selected.map { ids in store.calendars(for: .event).filter { ids.contains($0.calendarIdentifier) } }
+        if filtered?.isEmpty == true { return [] }
+        let predicate = store.predicateForEvents(withStart: now, end: until, calendars: filtered)
+        return store.events(matching: predicate).compactMap { event -> ScheduleEvent? in
+            guard let start = event.startDate, let end = event.endDate,
+                  end > now, start < until, event.status != .canceled else { return nil }
+            return ScheduleEvent(id: event.calendarItemIdentifier, title: event.title ?? "Untitled event", start: start, end: end,
+                                 allDay: event.isAllDay, meeting: ScheduleEvent.meetingURL(url: event.url, location: event.location, notes: event.notes))
+        }.sorted { ($0.start, $0.title) < ($1.start, $1.title) }
+    }
+
+    func create(_ draft: ScheduleDraft) throws {
+        guard let calendar = store.calendar(withIdentifier: draft.calendarID), calendar.allowsContentModifications,
+              calendar.allowedEntityTypes.contains(.event) else { throw ScheduleError.calendar }
+        let event = EKEvent(eventStore: store)
+        event.calendar = calendar
+        event.title = draft.title
+        event.startDate = draft.start
+        event.endDate = draft.end
+        event.url = draft.meeting
+        try store.save(event, span: .thisEvent, commit: true)
+    }
+}
+
 final class Schedule {
     static let title = "My Schedule"
+    static let createTitle = "Create Event"
+    static let selectTitle = "Choose Calendars"
+    private static let selectionKey = "calendarAgendaSelection"
     static let enableTitle = "Enable Calendar Access"
     static let settingsTitle = "Open Calendar Privacy Settings"
     private static let enabledKey = "calendarAgendaEnabled"
     private let queue = DispatchQueue(label: "raycast-rust.calendar")
-    private lazy var store = EKEventStore()
+    private let source: ScheduleSource
     private let defaults: UserDefaults
     private var generation = UUID()
+    private(set) var calendars: [ScheduleCalendar] = []
     private(set) var events: [ScheduleEvent] = []
     private(set) var fetching = false
     private(set) var notice: String?
     var changed: (() -> Void)?
 
-    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+    init(defaults: UserDefaults = .standard, source: ScheduleSource = NativeScheduleSource()) {
+        self.defaults = defaults
+        self.source = source
+    }
+
+    var selected: Set<String>? { defaults.stringArray(forKey: Self.selectionKey).map(Set.init) }
+
+    func select(_ ids: Set<String>?) {
+        guard access == .available else { return }
+        if let ids { defaults.set(ids.sorted(), forKey: Self.selectionKey) }
+        else { defaults.removeObject(forKey: Self.selectionKey) }
+        reload()
+    }
+
+    func create(_ draft: ScheduleDraft, completion: @escaping (Error?) -> Void) {
+        queue.async {
+            do {
+                guard self.access == .available else { throw ScheduleError.access }
+                try self.source.create(draft)
+                DispatchQueue.main.async { completion(nil) }
+            } catch { DispatchQueue.main.async { completion(error) } }
+        }
+    }
 
     var enabled: Bool { defaults.bool(forKey: Self.enabledKey) }
-    var access: ScheduleAccess { .resolve(EKEventStore.authorizationStatus(for: .event), enabled: enabled) }
+    var access: ScheduleAccess { .resolve(source.status, enabled: enabled) }
 
     func clear() {
         generation = UUID()
         fetching = false
         notice = nil
         events = []
+        calendars = []
     }
 
     func disable() {
@@ -121,15 +240,15 @@ final class Schedule {
                         }
                     }
                 }
-                if #available(macOS 14, *) { self.store.requestFullAccessToEvents(completion: finished) }
-                else { self.store.requestAccess(to: .event, completion: finished) }
+                self.source.request(finished)
             }
         default: changed?()
         }
     }
 
-    func reload() {
+    func reload(message: String? = nil) {
         clear()
+        notice = message
         guard access == .available else { changed?(); return }
         let token = generation
         fetching = true
@@ -145,17 +264,12 @@ final class Schedule {
                 }
                 return
             }
-            let predicate = self.store.predicateForEvents(withStart: now, end: until, calendars: nil)
-            let events = self.store.events(matching: predicate).compactMap { event -> ScheduleEvent? in
-                guard let start = event.startDate, let end = event.endDate,
-                      end > now, start < until, event.status != .canceled else { return nil }
-                return ScheduleEvent(id: event.calendarItemIdentifier, title: event.title ?? "Untitled event", start: start, end: end,
-                                     allDay: event.isAllDay, meeting: ScheduleEvent.meetingURL(url: event.url, location: event.location, notes: event.notes))
-            }.sorted { ($0.start, $0.title) < ($1.start, $1.title) }
+            let calendars = self.source.calendars()
+            let events = self.source.events(from: now, until: until, selected: self.selected)
             DispatchQueue.main.async {
                 guard self.generation == token else { return }
                 self.fetching = false
-                if self.access == .available { self.events = events }
+                if self.access == .available { self.events = events; self.calendars = calendars }
                 self.changed?()
             }
         }

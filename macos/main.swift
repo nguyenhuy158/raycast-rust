@@ -36,7 +36,7 @@ private class LauncherPanel: NSPanel {
 private enum SearchResult {
     case systemCommand(SystemCommand)
     case windowCommand(WindowCommand)
-    case scheduleCommand, calendarEnable, calendarSettings, calendarEvent(ScheduleEvent)
+    case scheduleCommand, createCalendarEvent, calendarEnable, calendarSettings, calendarEvent(ScheduleEvent)
     case screenshotSearch, screenshotLatest
     case fileCommand, file(FoundFile)
     case calculation(CalculatorAnswer)
@@ -101,6 +101,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private var screenshotPicker: ScreenshotPicker?
     private var screenshotRequest: UUID?
     private let schedule = Schedule()
+    private lazy var eventEditor = CalendarEventEditor(schedule: schedule)
+    private var wantsCalendarEditor = false
     private var browsingSchedule = false
     private var browsingFiles = false
     private var browsingSnippets = false
@@ -164,7 +166,14 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if UserDefaults.standard.bool(forKey: SnippetLibrary.expansionKey), !snippetExpansion.start() {
             UserDefaults.standard.set(false, forKey: SnippetLibrary.expansionKey)
         }
-        schedule.changed = { [weak self] in if let self, self.browsingSchedule { self.refresh() } }
+        schedule.changed = { [weak self] in
+            guard let self, self.browsingSchedule else { return }
+            self.refresh()
+            if self.wantsCalendarEditor, !self.schedule.fetching, self.schedule.access == .available {
+                self.wantsCalendarEditor = false
+                self.eventEditor.show(in: self.panel)
+            }
+        }
         configureContent()
         panel.center()
         shortcutHint = launcherShortcut.start()
@@ -308,6 +317,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         snippetEditor?.removeFromSuperview()
         snippetEditor = nil
         fileSearch.cancel()
+        wantsCalendarEditor = false
         browsingSchedule = false
         schedule.clear()
         clearNoteSearch()
@@ -326,6 +336,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private func dismiss() {
         closeScreenshotSearch()
         panel.filePreview.close(returnToSearch: false)
+        wantsCalendarEditor = false
         browsingSchedule = false
         schedule.clear()
         closeActions()
@@ -427,6 +438,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 query.isEmpty || ($0.rawValue + " " + WindowCommand.category).localizedCaseInsensitiveContains(query)
             }.map(SearchResult.windowCommand)
             if query.isEmpty { matches.append(contentsOf: windows) } else { matches.insert(contentsOf: windows, at: 0) }
+            if query.isEmpty { matches.append(.createCalendarEvent) }
+            else if Schedule.createTitle.localizedCaseInsensitiveContains(query) { matches.insert(.createCalendarEvent, at: 0) }
             if query.isEmpty { matches.append(.scheduleCommand) }
             else if (Schedule.title + " Calendar").localizedCaseInsensitiveContains(query) { matches.insert(.scheduleCommand, at: 0) }
             for (title, result) in [(ScreenshotStore.searchTitle, SearchResult.screenshotSearch), (ScreenshotStore.latestTitle, .screenshotLatest)]
@@ -556,7 +569,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .calendarEvent: openButton.title = "Open Event  ↵"
         case .calendarEnable: openButton.title = "Enable Access  ↵"
         case .calendarSettings: openButton.title = "Open Settings  ↵"
-        case .scheduleCommand: openButton.title = "Open Command  ↵"
+        case .scheduleCommand, .createCalendarEvent: openButton.title = "Open Command  ↵"
         case .noteDocument: openButton.title = "Open Note  ↵"
         case .screenshotSearch, .screenshotLatest, .fileCommand: openButton.title = "Open Command  ↵"
         case let .file(file):
@@ -722,6 +735,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case let .snippet(item): return .snippet(item.id)
         case let .systemCommand(command): return .system(command.rawValue)
         case let .windowCommand(command): return .window(command.rawValue)
+        case .createCalendarEvent: return .createCalendarEvent
         case .scheduleCommand: return .mySchedule
         case .fileCommand: return .searchFiles
         case .emojiCommand: return .emojiPicker
@@ -755,6 +769,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case let .snippet(id): return snippetLibrary.items.first { $0.id == id }.map(SearchResult.snippet)
         case .settings: return .settingsCommand
         case .quickAI: return .quickAICommand
+        case .createCalendarEvent: return .createCalendarEvent
         case .mySchedule: return .scheduleCommand
         case .searchFiles: return .fileCommand
         case .emojiPicker: return .emojiCommand
@@ -857,6 +872,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 items.append((Schedule.enableTitle, #selector(openSelection)))
             } else if case .calendarSettings = selectedResult {
                 items.append((Schedule.settingsTitle, #selector(openSelection)))
+            }
+            if schedule.access == .available {
+                items.append((Schedule.createTitle, #selector(showCalendarEditor)))
+                items.append((Schedule.selectTitle, #selector(chooseCalendars)))
             }
             items.append(("Refresh Schedule", #selector(refreshSchedule)))
             if schedule.enabled { items.append(("Disable Calendar Access", #selector(disableSchedule))) }
@@ -1220,8 +1239,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         panel.makeFirstResponder(field)
     }
 
+    @objc private func showCalendarEditor() { eventEditor.show(in: panel) }
+    @objc private func chooseCalendars() { CalendarForms.choose(in: panel, schedule: schedule) }
     @objc private func refreshSchedule() { schedule.reload() }
-    @objc private func disableSchedule() { schedule.disable() }
+    @objc private func disableSchedule() { wantsCalendarEditor = false; schedule.disable() }
 
     @objc private func joinSelectedEvent() {
         guard schedule.access == .available, case let .calendarEvent(event) = selectedResult,
@@ -1229,15 +1250,18 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if NSWorkspace.shared.open(url) { dismiss() } else { footer.stringValue = "Could not open this meeting link." }
     }
 
+    private func openSchedule(create: Bool) {
+        wantsCalendarEditor = create
+        browsingSchedule = true
+        field.placeholderString = "Filter events by title…"
+        field.stringValue = ""
+        schedule.reload()
+        panel.makeFirstResponder(field)
+    }
+
     @objc private func openSelection() {
-        if case .scheduleCommand = selectedResult {
-            browsingSchedule = true
-            field.placeholderString = "Filter events by title…"
-            field.stringValue = ""
-            schedule.reload()
-            panel.makeFirstResponder(field)
-            return
-        }
+        if case .createCalendarEvent = selectedResult { openSchedule(create: true); return }
+        if case .scheduleCommand = selectedResult { openSchedule(create: false); return }
         if case .calendarEnable = selectedResult { schedule.enable(); return }
         if case .calendarSettings = selectedResult {
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"), NSWorkspace.shared.open(url) { dismiss() }
@@ -1764,8 +1788,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             title = command.rawValue
             type = WindowCommand.category
             icon = NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil)
-        case .scheduleCommand, .calendarEnable, .calendarSettings:
+        case .scheduleCommand, .createCalendarEvent, .calendarEnable, .calendarSettings:
             switch matches[row] {
+            case .createCalendarEvent: title = Schedule.createTitle
             case .calendarEnable: title = Schedule.enableTitle
             case .calendarSettings: title = Schedule.settingsTitle
             default: title = Schedule.title
