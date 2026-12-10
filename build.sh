@@ -9,6 +9,7 @@ cargo run --quiet --locked --features bindings --bin uniffi-bindgen -- generate 
 swiftc -O -I "$bindings" -Xcc "-fmodule-map-file=$bindings/launcher_coreFFI.modulemap" "$bindings/launcher_core.swift" macos/*.swift target/release/liblauncher_core.a -o "$app/Contents/MacOS/raycast-rust"
 mkdir -p "$app/Contents/Resources"
 cp macos/AppIcon.icns "$app/Contents/Resources/"
+cp data/emoji/LICENSE "$app/Contents/Resources/Unicode-Emoji-LICENSE"
 cp Info.plist "$app/Contents/"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"

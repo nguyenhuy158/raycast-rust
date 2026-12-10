@@ -94,12 +94,61 @@ pub fn search_links() -> Vec<SearchLink> {
 pub struct EmojiMatch {
     pub glyph: String,
     pub name: String,
+    pub group: String,
+}
+
+fn emoji_group(group: emojis::Group) -> &'static str {
+    use emojis::Group::*;
+    match group {
+        SmileysAndEmotion => "Smileys & Emotion",
+        PeopleAndBody => "People & Body",
+        AnimalsAndNature => "Animals & Nature",
+        FoodAndDrink => "Food & Drink",
+        TravelAndPlaces => "Travel & Places",
+        Activities => "Activities",
+        Objects => "Objects",
+        Symbols => "Symbols",
+        Flags => "Flags",
+    }
+}
+
+#[uniffi::export]
+pub fn emoji_groups() -> Vec<String> {
+    emojis::Group::iter()
+        .map(|group| emoji_group(group).to_owned())
+        .collect()
+}
+
+#[uniffi::export]
+pub fn emoji_tones(glyph: String) -> Vec<String> {
+    const DARK: u8 = emojis::SkinTone::Dark as u8;
+    emojis::get(&glyph)
+        .and_then(|emoji| emoji.skin_tones())
+        .into_iter()
+        .flatten()
+        .filter(|emoji| emoji.skin_tone().is_some_and(|tone| (tone as u8) <= DARK))
+        .map(|emoji| emoji.as_str().to_owned())
+        .collect()
+}
+
+fn emoji_keywords() -> &'static std::collections::HashMap<&'static str, &'static str> {
+    static WORDS: std::sync::OnceLock<std::collections::HashMap<&str, &str>> =
+        std::sync::OnceLock::new();
+    WORDS.get_or_init(|| {
+        include_str!("../data/emoji/en.tsv")
+            .lines()
+            .filter_map(|line| {
+                let (symbol, words) = line.split_once('\t')?;
+                Some((emojis::get(symbol)?.as_str(), words))
+            })
+            .collect()
+    })
 }
 
 #[uniffi::export]
 pub fn search_emoji(query: String) -> Vec<EmojiMatch> {
-    const LIMIT: usize = 100;
     let term = query.trim().trim_matches(':').to_lowercase();
+    let keywords = emoji_keywords();
     let mut matches: Vec<_> = emojis::iter()
         .filter_map(|emoji| {
             let name = emoji.name().to_lowercase();
@@ -110,7 +159,12 @@ pub fn search_emoji(query: String) -> Vec<EmojiMatch> {
                 0
             } else if name.starts_with(&term) {
                 1
-            } else if name.contains(&term) || emoji.shortcodes().any(|alias| alias.contains(&term))
+            } else if name.contains(&term)
+                || emoji.shortcodes().any(|alias| alias.contains(&term))
+                || emoji_group(emoji.group()).to_lowercase().contains(&term)
+                || keywords
+                    .get(emoji.as_str())
+                    .is_some_and(|words| words.split(" | ").any(|word| word == term))
             {
                 2
             } else {
@@ -122,9 +176,9 @@ pub fn search_emoji(query: String) -> Vec<EmojiMatch> {
     matches.sort_by_key(|(score, _)| *score);
     matches
         .into_iter()
-        .take(LIMIT)
         .map(|(_, emoji)| EmojiMatch {
             glyph: emoji.as_str().to_owned(),
+            group: emoji_group(emoji.group()).to_owned(),
             name: emoji.name().to_owned(),
         })
         .collect()
@@ -141,5 +195,17 @@ mod emoji_tests {
         }
         assert_eq!(search_emoji(":tada:".into())[0].glyph, "🎉");
         assert!(search_emoji("no-such-emoji-name".into()).is_empty());
+        let rockets = search_emoji("rocket".into());
+        assert_eq!(rockets[0].glyph, "🚀");
+        assert!(rockets.iter().any(|emoji| emoji.glyph == "🧑‍🚀"));
+        assert!(search_emoji("flags".into()).len() > 100);
+        assert!(search_emoji("".into())
+            .iter()
+            .any(|emoji| emoji.glyph == "🚀"));
+        assert_eq!(
+            emoji_tones("👋".into()),
+            ["👋", "👋🏻", "👋🏼", "👋🏽", "👋🏾", "👋🏿"]
+        );
+        assert!(emoji_tones("🚀".into()).is_empty());
     }
 }

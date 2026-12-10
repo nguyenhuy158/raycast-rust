@@ -8,14 +8,14 @@ Use the installed Raycast reference and the released Rust app with the same quer
 
 ## Early port priorities
 
-Clipboard History includes pins, [sequential pasting](clipboard-history.md#paste-sequentially), grouped paste formats and on-device image text search and actions to copy recognized text or QR values. The [v2 clipboard importer](clipboard-history.md#import-existing-raycast-clipboard-history) previews text entries and pins before merging them. Migration of the owner’s history is pending. The floating Markdown note library supports creating, switching and searching documents in v0.14.0. Quicklinks in v0.7.0 includes five web searches and saved website or folder shortcuts with an optional application. Emoji Picker in v0.8.0 searches names and shortcodes. Direct insertion requires Accessibility permission. Calculator handles arithmetic, dated currency rates and offline physical unit conversions. The order follows [Umino’s daily Raycast workflows](https://note.com/taraco_mom/n/n025eea326427?hl=en).
+Clipboard History includes pins, [sequential pasting](clipboard-history.md#paste-sequentially), grouped paste formats and on-device image text search and actions to copy recognized text or QR values. The [v2 clipboard importer](clipboard-history.md#import-existing-raycast-clipboard-history) previews text entries and pins before merging them. Migration of the owner’s history is pending. The floating Markdown note library supports creating, switching and searching documents in v0.14.0. Quicklinks in v0.7.0 includes five web searches and saved website or folder shortcuts with an optional application. Emoji Picker searches names, shortcodes and English keywords. Return inserts into the previous app with Accessibility permission. Calculator handles arithmetic, dated currency rates and offline physical unit conversions. The order follows [Umino’s daily Raycast workflows](https://note.com/taraco_mom/n/n025eea326427?hl=en).
 
 | Priority | Feature | Acceptance scenario on macOS |
 | --- | --- | --- |
 | 1 | [Clipboard History (partial)](clipboard-history.md) | Retrieve and paste an older text, URL, file or image. Pin an image and find it again. |
 | 2 | Raycast Notes (floating Markdown library) | Create a note, write a heading and list, find another note by its content and switch to it. |
 | 3 | Quicklinks (search templates and saved destinations) | Enter a search term for YouTube, Google, Maps, Amazon or Rakuten. Open a saved Canva project in a browser and an Obsidian vault folder in VS Code. |
-| 4 | Emoji Picker (search and copy verified) | Search by name or meaning and insert the chosen emoji into the active text field. |
+| 4 | Emoji Picker (search and native insertion verified) | Search by name or meaning and insert the chosen emoji into the active text field. |
 | 5 | Calculator (arithmetic, currency, physical units and copy) | Evaluate an expression, convert USD to JPY and enter `10ft in m` inside the launcher. Press Return to copy the result. |
 | 6 | Snippets (plain text and dates) | Expand a keyword into saved text or today’s date. For example, typing `td` on January 21, 2026 inserts `20260121_`. |
 
@@ -34,7 +34,8 @@ The 13 features below follow the [Raycast homepage footer](https://www.raycast.c
 - [ ] [Calculator](https://www.raycast.com/core-features/calculator) — root search evaluates arithmetic, dated currency rates and scalar unit conversions such as `10ft in m` and `32°F to °C`. Physical units work offline. Calendar, time-zone and compound expression coverage remains open.
 - [ ] [Calendar](https://www.raycast.com/core-features/calendar) — My Schedule reads current and upcoming events for seven days after explicit Calendar authorization. Search titles, open an event in Calendar or join supported Google Meet, Zoom, Teams and Webex HTTPS links. Creating events, invitations, calendar selection, root reminders, auto-join and menu bar agenda remain open.
 - [ ] [System Commands](https://manual.raycast.com/system-commands) — Toggle Mute, Turn Volume Up/Down, five preset output levels and Toggle System Appearance run from root search. Output controls depend on the active audio device. Appearance uses System Events and macOS Automation permission. Custom volume, device selection, per-app audio, media, power/session, connectivity, storage, notifications and other display controls remain open.
-- [ ] [Emoji Picker](https://www.raycast.com/core-features/emoji-picker)
+- [x] [Emoji Picker](https://www.raycast.com/core-features/emoji-picker) — search the native grid, filter by category, choose a skin tone, pin favorites and insert into the previous text field. The macOS fixture verified the destination text contained the selected emoji.
+- [ ] [Additional Emoji & Symbols workflows](https://manual.raycast.com/emoji-symbols) — non-emoji Unicode symbols, AI suggestions, inline autocomplete and a configurable primary action remain open.
 - [ ] [Raycast MCP](https://manual.raycast.com/ai/model-context-protocol#raycast-mcp-server)
 
 ## Verified launcher behavior
