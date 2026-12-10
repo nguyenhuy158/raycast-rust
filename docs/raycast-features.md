@@ -1,6 +1,6 @@
 # Raycast feature checklist for macOS
 
-Updated for Raycast Rust 0.14.0 on 2026-12-11. The reference for screen layout was the locally installed Raycast 1.104.39. The feature inventory uses the current [Raycast Manual](https://manual.raycast.com/), which also describes newer versions. Scope covers the desktop launcher, bundled tools, extensions and AI at the feature level. Individual Store extensions, iOS features, billing and enterprise administration are outside this inventory.
+The latest release covered here is [Raycast Rust v0.16.0 for Apple Silicon](https://github.com/nguyenhuy158/raycast-rust/releases/tag/v0.16.0). Changes on main since that release are marked below. The reference for screen layout was the locally installed Raycast 1.104.39. The feature inventory uses the current [Raycast Manual](https://manual.raycast.com/), which also describes newer versions. Scope covers the desktop launcher, bundled tools, extensions and AI at the feature level. Individual Store extensions, iOS features, billing and enterprise administration are outside this inventory.
 
 ## Comparing a feature on macOS
 
@@ -19,6 +19,8 @@ Clipboard History includes pins, [sequential pasting](clipboard-history.md#paste
 | 5 | Calculator (arithmetic, currency, physical units and copy) | Evaluate an expression, convert USD to JPY and enter `10ft in m` inside the launcher. Press Return to copy the result. |
 | 6 | Snippets (plain text and dates) | Expand a keyword into saved text or today’s date. For example, typing `td` on January 21, 2026 inserts `20260121_`. |
 
+A checked box means the named workflow has been verified. An open box with a description identifies the specific work still pending.
+
 ## Core Features
 
 The 13 features below follow the [Raycast homepage footer](https://www.raycast.com/). Clipboard History and Raycast Notes have partial coverage. Calculator covers inline calculations and conversions. Raycast MCP refers to the server that exposes Raycast tools to other clients.
@@ -28,7 +30,7 @@ The 13 features below follow the [Raycast homepage footer](https://www.raycast.c
 - [ ] [Raycast Focus](https://www.raycast.com/core-features/focus) — Start Focus Session accepts a goal and 1–1440 minutes or No Limit. The floating panel pauses, resumes, completes and restores sessions. Sleep suspends the countdown until wake. Selected apps are hidden when activated. Website rules hide Safari or Chrome when the focused window exposes a matching HTTP(S) domain through macOS Accessibility. Tab-level redirects, allow lists, categories, snooze, editing and menu-bar controls remain open.
 - [ ] [Clipboard History](https://www.raycast.com/core-features/clipboard-history)
 - [ ] [Window Management](https://www.raycast.com/core-features/window-management) — root commands tile the focused window into halves or quarters, maximize it within the available desktop, center it or restore its last frame. Requires macOS Accessibility permission. Thirds, sixths, display and Space switching, custom layouts and configurable gaps remain open.
-- [ ] [Snippets](https://www.raycast.com/core-features/snippets) — Create Snippet saves a name, multiline text and an optional keyword. Search Snippets supports copy, paste, edit and delete. Import Snippets previews a Raycast JSON file, skips duplicates and imports entries with occupied keywords as unbound text. Use Actions → Enable Keyword Expansion for accessible editable fields. If macOS requests access, open Accessibility Settings from the prompt, allow Raycast Rust, then enable expansion again. A snippet with keyword `td` and text `{date format="yyyyMMdd"}_` expands to the local date followed by an underscore. Rich text, sharing and additional placeholders remain open.
+- [ ] [Snippets](https://www.raycast.com/core-features/snippets) — Create Snippet saves a name, multiline text and an optional keyword. Search Snippets supports copy, paste, edit and delete. Import Snippets previews a Raycast JSON file, skips duplicates and imports entries with occupied keywords as unbound text. Use Actions → Enable Keyword Expansion for accessible editable fields. On main since v0.16.0, a failed enable request offers a button to open Accessibility Settings. Allow Raycast Rust there, then enable expansion again. A snippet with keyword `td` and text `{date format="yyyyMMdd"}_` expands to the local date followed by an underscore. Rich text, sharing and additional placeholders remain open.
 - [ ] [File Search](https://www.raycast.com/core-features/file-search) — Search Files queries the local Spotlight index by name in the home folder and Applications. Results show kind, size, modification date and the selected parent folder. Return opens the selected item. Actions reveals the selection in the configured macOS file viewer and shows its name, such as Show in Finder. Quick Look previews the selected file with ⌘Y or ⌘L. Space previews when the result list has focus and types a space in the query field. In the preview use ↑/↓ to change files and Esc to return to the query. Inline root results, recent files, configurable scopes, ignore files and content search remain open.
 - [ ] [Quicklinks](https://manual.raycast.com/quicklinks) — Import Quicklinks and Export Quicklinks use native JSON file panels. Saved entries round-trip name, link, iconName and openWith. Import validates the entire file, then adds new entries and reports identical entries and same-name conflicts. Supports HTTP(S), Spotify, Slack and Shortcuts URLs, absolute paths, home-relative paths and up to three named or anonymous argument inputs. Other dynamic placeholders, argument modifiers, custom icon rendering and other URI schemes remain open.
 - [ ] [Calculator](https://www.raycast.com/core-features/calculator) — root search evaluates arithmetic, dated currency rates and scalar unit conversions such as `10ft in m` and `32°F to °C`. Physical units work offline. Discounts, tips, included VAT, percentage changes and bill splits work offline, including `25% off $60 split 3`. Calendar, time-zone and compound expression coverage remains open.
@@ -54,22 +56,18 @@ See the [MVP acceptance checklist](mvp.md) for runtime evidence.
 | [Root search](https://manual.raycast.com/search-bar) | Favorites, apps, commands, quicklinks and query actions for file search, Google and Dictionary | Additional providers and suggestions |
 | [Applications](https://manual.raycast.com/applications) | Find, open, reveal in the configured file viewer and show package contents | Additional management actions and preferences |
 | [Action Panel](https://manual.raycast.com/action-panel) | Searchable in-launcher panel with fuzzy action matching, keyboard navigation, favorite toggles and contextual clipboard shortcuts | Command configuration submenus and additional actions |
-| [Keyboard shortcuts](https://manual.raycast.com/keyboard-shortcuts) | Toggle, arrows, Return, Escape and application actions | Broader command navigation |
+| [Keyboard shortcuts](https://manual.raycast.com/keyboard-shortcuts) | Configurable launcher hotkey, per-command global hotkeys, arrows, Return, Escape and application actions | Broader command navigation |
 
 ## Launcher settings and navigation
 
 - [x] Root Favorites — use Actions to add or remove applications, supported built-in commands, Quicklinks and Snippets. The empty-query root lists favorites first in saved order.
 
-Unchecked items are missing in the port.
-
 - [ ] [Custom aliases and per-command shortcuts](https://manual.raycast.com/command-aliases-and-hotkeys) — Use Actions → Set Alias on an application, built-in command, snippet or quicklink. Exact and prefix matches rise to the top of root search. Actions → Set Hotkey assigns a global shortcut to a command, including Paste Sequentially. Assigned chords appear in root results and in the Settings list, where they can be changed or removed. Direct paste requires Accessibility. Modifier-only gestures, shortcut suggestions and automatic argument focus remain open.
-- [ ] [Settings UI](https://manual.raycast.com/settings) — open Settings with Command–comma or from root search. Record a global launcher hotkey or restore Control–Option–Space. Per-command shortcuts and additional settings remain open.
+- [ ] [Settings UI](https://manual.raycast.com/settings) — open Settings with Command–comma or from root search. Record a global launcher hotkey or restore Control–Option–Space. Edit or clear assigned command hotkeys, control clipboard recording and excluded apps, and configure sequential paste timing and newlines. Additional Raycast settings remain open.
 - [ ] [Import and export preferences](https://manual.raycast.com/import-export)
 - [ ] [Navigation commands](https://manual.raycast.com/navigation)
 
 ## Other built-in tools
-
-Unchecked items are missing in the port.
 
 - [ ] [Translation](https://manual.raycast.com/translate)
 - [x] [Search Screenshots and Paste Latest Screenshot](https://manual.raycast.com/screenshots) — browse local screenshot images from Desktop and the macOS screenshot folder, combine `name:`, `text:` and `date:` filters, preview with Quick Look, copy recognized text or paste the selected or newest image. Text is recognized on demand by Vision and cached in memory.
@@ -77,8 +75,6 @@ Unchecked items are missing in the port.
 - [ ] [Extension Store and runtime](https://manual.raycast.com/extensions)
 
 ## Power features
-
-Unchecked items are missing in the port.
 
 - [ ] [Hyper Key](https://manual.raycast.com/hyper-key)
 - [ ] [Cloud sync](https://manual.raycast.com/cloud-sync)
@@ -92,8 +88,6 @@ Unchecked items are missing in the port.
 - [ ] [Games](https://manual.raycast.com/games)
 
 ## AI and integrations
-
-Unchecked items are missing in the port.
 
 - [x] [Quick AI](https://manual.raycast.com/ai/quick-ai) — open the command or press Tab on a launcher question, choose a local model, ask, stop or clear a streamed plain-text answer. Tools, Markdown rendering and handoff to AI Chat remain open.
 - [ ] [AI Chat](https://manual.raycast.com/ai/ai-chat)
