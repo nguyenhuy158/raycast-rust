@@ -240,8 +240,8 @@ final class ClipboardHistory {
     }
 
     func restore(_ entry: ClipboardEntry, format: ClipboardFormat? = nil) -> Bool {
-        let written = entry.write(to: board, format: format)
+        guard entry.write(to: board, format: format) else { return false }
         observed = board.changeCount
-        return written
+        return true
     }
 }
