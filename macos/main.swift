@@ -21,6 +21,7 @@ private class LauncherPanel: NSPanel {
 }
 
 private enum SearchResult {
+    case fileCommand, file(FoundFile)
     case calculation(CalculatorAnswer)
     case queryHeading(String)
     case queryAction(QueryAction)
@@ -56,6 +57,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private var snippetEditor: SnippetEditor?
     private let snippetLibrary = SnippetLibrary()
     private lazy var snippetExpansion = SnippetExpansion(snippetLibrary)
+    private let fileSearch = FileSearch()
+    private var browsingFiles = false
     private var browsingSnippets = false
     private var browsingEmoji = false
     private var browsingHistory = false
@@ -227,6 +230,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if let front = NSWorkspace.shared.frontmostApplication, front != .current { pasteTarget = front }
         snippetEditor?.removeFromSuperview()
         snippetEditor = nil
+        fileSearch.cancel()
+        browsingFiles = false
         browsingSnippets = false
         browsingEmoji = false
         browsingHistory = false
@@ -239,6 +244,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     private func dismiss() {
+        fileSearch.cancel()
         panel.orderOut(nil)
         NSApp.hide(nil)
     }
@@ -247,6 +253,27 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private func refresh() {
         let query = field.stringValue
+        if browsingFiles {
+            matches = []
+            table.reloadData()
+            clipboardTypes.isHidden = true
+            section.stringValue = QueryAction.files.rawValue
+            footer.stringValue = "Searching…"
+            actions.isEnabled = false
+            openButton.isEnabled = false
+            updatePrimaryAction()
+            fileSearch.find(query) { [weak self] files, status in
+                guard let self, self.browsingFiles, self.field.stringValue == query else { return }
+                self.matches = files.map(SearchResult.file)
+                self.table.reloadData()
+                if !files.isEmpty { self.select(0) }
+                if let status { self.footer.stringValue = status }
+                self.actions.isEnabled = !files.isEmpty
+                self.openButton.isEnabled = !files.isEmpty
+                self.updatePrimaryAction()
+            }
+            return
+        }
         var calculatorStatus: String?
         clipboardTypes.isHidden = !browsingHistory
         if browsingSnippets {
@@ -267,6 +294,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 matches.insert(contentsOf: found, at: 0)
                 if Quicklink.createTitle.localizedCaseInsensitiveContains(query) { matches.insert(.createQuicklink, at: 0) }
             }
+            if query.isEmpty { matches.append(.fileCommand) }
+            else if QueryAction.files.rawValue.localizedCaseInsensitiveContains(query) { matches.insert(.fileCommand, at: 0) }
             if query.isEmpty { matches.append(.emojiCommand) }
             else if Self.emojiTitle.localizedCaseInsensitiveContains(query) { matches.insert(.emojiCommand, at: 0) }
             for (title, result) in [(Snippet.createTitle, SearchResult.createSnippet), (Snippet.searchTitle, .searchSnippets(""))] {
@@ -290,7 +319,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 matches.append(.queryHeading("Use “" + query + "” with…"))
-                matches.append(contentsOf: QueryAction.allCases.map(SearchResult.queryAction))
+                matches.append(contentsOf: QueryAction.allCases.filter { $0 != .files || !QueryAction.files.rawValue.localizedCaseInsensitiveContains(query) }.map(SearchResult.queryAction))
                 if !Snippet.searchTitle.localizedCaseInsensitiveContains(query) { matches.append(.searchSnippets(query)) }
             }
         }
@@ -326,8 +355,15 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     func tableViewSelectionDidChange(_ notification: Notification) { updatePrimaryAction() }
 
     private func updatePrimaryAction() {
+        footer.toolTip = nil
         switch selectedResult {
         case .calculation: openButton.title = CalculatorAnswer.copyTitle + "  ↵"
+        case .fileCommand: openButton.title = "Open Command  ↵"
+        case let .file(file):
+            openButton.title = "Open  ↵"
+            footer.stringValue = (file.url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
+            footer.lineBreakMode = .byTruncatingMiddle
+            footer.toolTip = file.url.path
         case .queryHeading: openButton.title = ""
         case .queryAction(let action): openButton.title = action.rawValue + "  ↵"
         case .snippet: openButton.title = canInsert ? "Paste Snippet  ↵" : "Copy Snippet  ↵"
@@ -398,7 +434,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         switch key {
         case kVK_Escape:
-            if browsingHistory || browsingEmoji || browsingSnippets { show() } else { dismiss() }
+            if browsingHistory || browsingEmoji || browsingSnippets || browsingFiles { show() } else { dismiss() }
         case kVK_Return, kVK_ANSI_KeypadEnter: openSelection()
         case kVK_UpArrow: select(table.selectedRow - 1)
         case kVK_DownArrow: select(table.selectedRow + 1)
@@ -419,7 +455,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     @objc private func showActions() {
         let menu = NSMenu()
         let choices: [(String, Selector)]
-        if browsingSnippets {
+        if browsingFiles {
+            choices = [("Open", #selector(openSelection)), ("Show in Finder", #selector(revealFile))]
+        } else if browsingSnippets {
             var items: [(String, Selector)] = []
             if case .snippet = selectedResult {
                 if canInsert { items.append(("Paste Snippet", #selector(openSelection))) }
@@ -530,13 +568,33 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         footer.stringValue = history.restore(entry) ? "Copied" : "Copy failed"
     }
 
+    @objc private func revealFile() {
+        guard case let .file(file) = selectedResult else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([file.url])
+        dismiss()
+    }
+
+    private func showFiles(_ term: String) {
+        browsingFiles = true
+        field.placeholderString = "Search files and folders…"
+        field.stringValue = term
+        refresh()
+        panel.makeFirstResponder(field)
+    }
+
     @objc private func openSelection() {
+        if case .fileCommand = selectedResult { showFiles(""); return }
+        if case let .file(file) = selectedResult {
+            if NSWorkspace.shared.open(file.url) { dismiss() } else { footer.stringValue = "Could not open this file" }
+            return
+        }
         if case let .calculation(result) = selectedResult {
             if result.copy() { dismiss() }
             else { footer.stringValue = "Could not copy answer" }
             return
         }
         if case let .queryAction(action) = selectedResult {
+            if action == .files { showFiles(field.stringValue); return }
             if action.open(query: field.stringValue) { dismiss() }
             else { footer.stringValue = "Could not open " + action.rawValue }
             return
@@ -720,6 +778,14 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         let type: String
         let icon: NSImage?
         switch matches[row] {
+        case .fileCommand:
+            title = QueryAction.files.rawValue
+            type = "Command"
+            icon = NSImage(systemSymbolName: QueryAction.files.symbol, accessibilityDescription: nil)
+        case let .file(file):
+            title = file.url.lastPathComponent
+            type = file.metadata
+            icon = NSWorkspace.shared.icon(forFile: file.url.path)
         case let .calculation(result): return result.card
         case let .queryHeading(text):
             let label = NSTextField(labelWithString: text)
