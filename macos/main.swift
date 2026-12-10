@@ -99,6 +99,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private var browsingSchedule = false
     private var browsingFiles = false
     private var browsingSnippets = false
+    private var emojiSearchWidth: NSLayoutConstraint?
+    private let emojiGrid = EmojiGrid()
     private var browsingEmoji = false
     private var browsingHistory = false
     private let clipboardTypes = NSPopUpButton()
@@ -206,28 +208,44 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         badge.imageScaling = .scaleProportionallyUpOrDown
         badge.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(badge)
+        emojiGrid.isHidden = true
+        emojiGrid.groups.isHidden = true
+        emojiGrid.groups.target = self
+        emojiGrid.groups.action = #selector(filterEmoji)
+        emojiGrid.changed = { [weak self] in self?.updatePrimaryAction() }
+        emojiGrid.activated = { [weak self] in self?.openSelection() }
         let controls = NSStackView(views: [clipboardTypes, openButton, actions])
         controls.spacing = Layout.inset
         footer.font = .preferredFont(forTextStyle: .caption1)
         footer.textColor = .secondaryLabelColor
-        for view in [field, scroll, footer, topRule, bottomRule, section, controls] {
+        for view in [field, emojiGrid.groups, scroll, emojiGrid, footer, topRule, bottomRule, section, controls] {
             content.addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
         }
+        let fullWidth = field.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Layout.inset)
+        fullWidth.priority = .defaultHigh
+        fullWidth.isActive = true
+        emojiSearchWidth = field.trailingAnchor.constraint(equalTo: emojiGrid.groups.leadingAnchor, constant: -Layout.inset)
         NSLayoutConstraint.activate([
             field.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Layout.inset),
-            field.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Layout.inset),
+            field.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -Layout.inset),
+            emojiGrid.groups.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Layout.inset),
+            emojiGrid.groups.centerYAnchor.constraint(equalTo: field.centerYAnchor),
             field.centerYAnchor.constraint(equalTo: content.topAnchor, constant: Layout.searchHeight / 2),
             topRule.topAnchor.constraint(equalTo: content.topAnchor, constant: Layout.searchHeight),
             topRule.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             topRule.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             section.topAnchor.constraint(equalTo: topRule.bottomAnchor, constant: Layout.inset / 2),
             section.leadingAnchor.constraint(equalTo: field.leadingAnchor),
+            emojiGrid.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            emojiGrid.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            emojiGrid.topAnchor.constraint(equalTo: scroll.topAnchor),
+            emojiGrid.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
             scroll.topAnchor.constraint(equalTo: section.bottomAnchor, constant: Layout.inset / 4),
             bottomRule.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
             bottomRule.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             bottomRule.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            controls.trailingAnchor.constraint(equalTo: field.trailingAnchor),
+            controls.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Layout.inset),
             controls.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
@@ -307,6 +325,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         panel.filePreview.close(returnToSearch: false)
         closeActions()
         let query = field.stringValue
+        table.enclosingScrollView?.isHidden = browsingEmoji
+        emojiSearchWidth?.isActive = browsingEmoji
+        emojiGrid.isHidden = !browsingEmoji
+        emojiGrid.groups.isHidden = !browsingEmoji
         if browsingSchedule {
             clipboardTypes.isHidden = true
             section.stringValue = Schedule.title
@@ -362,7 +384,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         } else if browsingSnippets {
             matches = snippetLibrary.items.filter { $0.matches(query) }.map(SearchResult.snippet)
         } else if browsingEmoji {
-            matches = searchEmoji(query: query).map(SearchResult.emoji)
+            matches = emojiGrid.load(query).map(SearchResult.emoji)
         } else if browsingHistory {
             let kind = clipboardTypes.titleOfSelectedItem.flatMap(ClipboardKind.init(rawValue:))
             matches = history.results(matching: query, kind: kind).map(SearchResult.clip)
@@ -394,7 +416,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             if query.isEmpty { matches.append(.fileCommand) }
             else if QueryAction.files.rawValue.localizedCaseInsensitiveContains(query) { matches.insert(.fileCommand, at: 0) }
             if query.isEmpty { matches.append(.emojiCommand) }
-            else if Self.emojiTitle.localizedCaseInsensitiveContains(query) { matches.insert(.emojiCommand, at: 0) }
+            else if Self.emojiTitle.localizedCaseInsensitiveContains(query) || "Search Emoji & Symbols".localizedCaseInsensitiveContains(query) { matches.insert(.emojiCommand, at: 0) }
             for (title, result) in [(Snippet.createTitle, SearchResult.createSnippet), (Snippet.searchTitle, .searchSnippets("")), (Snippet.importTitle, .importSnippets)] {
                 if query.isEmpty { matches.append(result) }
                 else if title.localizedCaseInsensitiveContains(query) { matches.insert(result, at: 0) }
@@ -450,15 +472,17 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 if !Snippet.searchTitle.localizedCaseInsensitiveContains(query) { matches.append(.searchSnippets(query)) }
             }
         }
-        table.reloadData()
-        if let first = matches.indices.first(where: { self.tableView(table, shouldSelectRow: $0) }) { select(first) }
+        if !browsingEmoji {
+            table.reloadData()
+            if let first = matches.indices.first(where: { self.tableView(table, shouldSelectRow: $0) }) { select(first) }
+        }
         section.stringValue = browsingHistory ? Self.clipboardTitle : rootSection
         footer.stringValue = browsingHistory ? (history.active ? "Recording · esc to return" : "Recording paused") : shortcutHint ?? ""
         if matches.isEmpty && !browsingHistory { footer.stringValue = "No matching applications or commands" }
         if case .calculation = matches.first { section.stringValue = CalculatorAnswer.title }
         if let calculatorStatus { footer.stringValue = calculatorStatus }
         if browsingEmoji {
-            section.stringValue = Self.emojiTitle
+            section.stringValue = "Results  " + String(matches.count)
             footer.stringValue = matches.isEmpty ? "No matching emoji" : (canInsert ? "Return to insert · Esc to go back" : "Copy, then paste in your destination app")
         }
         if browsingSnippets {
@@ -475,7 +499,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     private var selectedResult: SearchResult? {
-        matches.indices.contains(table.selectedRow) ? matches[table.selectedRow] : nil
+        let index = browsingEmoji ? emojiGrid.selected : table.selectedRow
+        return matches.indices.contains(index) ? matches[index] : nil
     }
 
     private var selectedSnippet: Snippet? {
@@ -510,7 +535,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .queryAction(let action): openButton.title = action.rawValue + "  ↵"
         case .snippet: openButton.title = canInsert ? "Paste Snippet  ↵" : "Copy Snippet  ↵"
         case .importSnippets, .createSnippet, .searchSnippets: openButton.title = "Open Command  ↵"
-        case .emoji: openButton.title = canInsert ? "Insert Emoji  ↵" : "Copy Emoji  ↵"
+        case let .emoji(item):
+            openButton.title = canInsert ? "Insert Emoji  ↵" : "Copy Emoji  ↵"
+            footer.stringValue = (emojiGrid.pinned(item) ? "Pinned · " : "") + item.name
         case .application: openButton.title = "Open Application  ↵"
         case .quicklink: openButton.title = "Open Quicklink  ↵"
         case .quickAICommand, .emojiCommand, .createQuicklink, .quicklinkTransfer, .notesCommand, .createNote, .searchNotes, .focusCommand, .settingsCommand, .sequence, .clipboardCommand: openButton.title = "Open Command  ↵"
@@ -603,6 +630,25 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             default: break
             }
             if [kVK_Return, kVK_ANSI_KeypadEnter, kVK_ANSI_E, kVK_ANSI_Period, kVK_ANSI_X].contains(key) { return true }
+        }
+        if browsingEmoji, case let .emoji(item) = selectedResult {
+            let flags = NSApp.currentEvent?.modifierFlags.intersection([.command, .option, .shift, .control]) ?? []
+            if flags == .command && key == kVK_ANSI_E { editEmojiKeywords(); return true }
+            if flags == .command && key == kVK_ANSI_Minus { emojiGrid.adjustColumns(1); return true }
+            if (flags == .command || flags == [.command, .shift]) && key == kVK_ANSI_Equal { emojiGrid.adjustColumns(-1); return true }
+            if flags == .command && key == kVK_ANSI_0 { emojiGrid.adjustColumns(nil); return true }
+            if flags == .command && key == kVK_ANSI_Period { pinEmoji(); return true }
+            if flags == [.command, .shift] && key == kVK_Return, canInsert { keepEmojiOpen(); return true }
+            if flags == .command && key == kVK_Return { copyEmoji(); return true }
+            if flags == [.command, .option, .shift] && key == kVK_ANSI_C { copyEmojiUnicode(); return true }
+            if flags == [.command, .option], !emojiTones(glyph: item.glyph).isEmpty {
+                if key == kVK_ANSI_C { copyTone(); return true }
+                if key == kVK_ANSI_V, canInsert { insertTone(); return true }
+            }
+            if flags.isEmpty {
+                let steps = [kVK_UpArrow: -emojiGrid.columns, kVK_DownArrow: emojiGrid.columns, kVK_LeftArrow: -1, kVK_RightArrow: 1]
+                if let step = steps[key] { emojiGrid.select(emojiGrid.selected + step); return true }
+            }
         }
         if key == kVK_ANSI_K, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
             if actions.isEnabled { showActions() }
@@ -736,8 +782,18 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             choices = [(CalculatorAnswer.copyTitle, #selector(openSelection))]
         } else if case let .queryAction(action) = selectedResult {
             choices = [(action.rawValue, #selector(openSelection))]
-        } else if browsingEmoji {
-            choices = canInsert ? [("Insert Emoji", #selector(openSelection)), ("Copy Emoji", #selector(copyEmoji))] : [("Copy Emoji", #selector(copyEmoji))]
+        } else if browsingEmoji, case let .emoji(item) = selectedResult {
+            var list: [(String, Selector)] = canInsert ? [("Insert Emoji", #selector(openSelection))] : []
+            list.append(("Copy Emoji", #selector(copyEmoji)))
+            if canInsert { list.append(("Paste and Keep Window Open", #selector(keepEmojiOpen))) }
+            list.append(("Copy Unicode", #selector(copyEmojiUnicode)))
+            list.append((emojiGrid.pinned(item) ? "Unpin Emoji" : "Pin Emoji", #selector(pinEmoji)))
+            list.append(("Assign Custom Keywords…", #selector(editEmojiKeywords)))
+            if !emojiTones(glyph: item.glyph).isEmpty {
+                list.append(("Copy with Skin Tone…", #selector(copyTone)))
+                if canInsert { list.append(("Paste with Skin Tone…", #selector(insertTone))) }
+            }
+            choices = list
         } else if case .quicklink = selectedResult {
             choices = [("Open Quicklink", #selector(openSelection))]
         } else if application(at: table.selectedRow) == nil {
@@ -1068,7 +1124,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             return
         }
         if case let .emoji(emoji) = selectedResult {
-            if canInsert { pasteIntoTarget(text: emoji.glyph) } else { copyEmoji() }
+            if canInsert { pasteIntoTarget(text: emojiGrid.glyph(emoji)) } else { copyEmoji() }
             return
         }
         if case .settingsCommand = selectedResult { showSettings(); return }
@@ -1242,15 +1298,35 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private var canInsert: Bool { pasteTarget?.isTerminated == false && AXIsProcessTrusted() }
 
-    private func copySelectedEmoji() -> Bool {
-        guard case let .emoji(emoji) = selectedResult else { return false }
-        NSPasteboard.general.clearContents()
-        let copied = NSPasteboard.general.setString(emoji.glyph, forType: .string)
-        footer.stringValue = copied ? "Emoji copied" : "Copy failed"
-        return copied
+    @objc private func filterEmoji() { refresh() }
+
+    @objc private func pinEmoji() {
+        guard case let .emoji(emoji) = selectedResult else { return }
+        emojiGrid.toggle(emoji)
+        refresh()
+        if let index = matches.firstIndex(where: { if case let .emoji(item) = $0 { return item.glyph == emoji.glyph }; return false }) {
+            emojiGrid.select(index)
+        }
     }
 
-    @objc private func copyEmoji() { _ = copySelectedEmoji() }
+    @objc private func editEmojiKeywords() {
+        guard case let .emoji(emoji) = selectedResult else { return }
+        let alert = NSAlert()
+        alert.messageText = "Assign Custom Keywords"
+        alert.informativeText = emoji.glyph + "  " + emoji.name
+        let keywords = NSTextField(string: emojiGrid.customKeywords(emoji))
+        keywords.placeholderString = "Custom keywords"
+        keywords.frame.size.width = Layout.size.width / 2
+        alert.accessoryView = keywords
+        alert.window.initialFirstResponder = keywords
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: panel) { [weak self] result in
+            guard let self, result == .alertFirstButtonReturn else { return }
+            self.emojiGrid.setKeywords(keywords.stringValue, for: emoji)
+            self.refresh()
+        }
+    }
 
     @objc private func resetSequence() {
         sequence.reset()
@@ -1310,12 +1386,61 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
     }
 
-    private func pasteIntoTarget(text: String? = nil) {
+    @objc private func copyEmojiUnicode() {
+        guard case let .emoji(emoji) = selectedResult else { return }
+        copyEmojiText(emojiGrid.glyph(emoji).unicodeScalars.map { String(format: "U+%04X", $0.value) }.joined(separator: " "))
+    }
+
+    @objc private func copyTone() { chooseTone(insert: false) }
+    @objc private func insertTone() { chooseTone(insert: true) }
+
+    private func chooseTone(insert: Bool) {
+        guard case let .emoji(emoji) = selectedResult else { return }
+        let variants = emojiTones(glyph: emoji.glyph)
+        guard !variants.isEmpty else { return }
+        let alert = NSAlert()
+        alert.messageText = insert ? "Paste with Skin Tone" : "Copy with Skin Tone"
+        let tones = NSPopUpButton()
+        let labels = ["Default", "Light", "Medium Light", "Medium", "Medium Dark", "Dark"]
+        for (glyph, name) in zip(variants, labels) { tones.addItem(withTitle: glyph + "  " + name) }
+        if let index = variants.firstIndex(of: emojiGrid.glyph(emoji)) { tones.selectItem(at: index) }
+        let remember = NSButton(checkboxWithTitle: "Use as default skin tone", target: nil, action: nil)
+        let stack = NSStackView(views: [tones, remember])
+        stack.orientation = .vertical
+        stack.frame.size = stack.fittingSize
+        alert.accessoryView = stack
+        alert.addButton(withTitle: insert ? "Paste" : "Copy")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: panel) { [weak self] result in
+            let index = tones.indexOfSelectedItem
+            guard let self, result == .alertFirstButtonReturn, variants.indices.contains(index) else { return }
+            if remember.state == .on { self.emojiGrid.setDefaultTone(index) }
+            if insert { self.pasteIntoTarget(text: variants[index]) } else { self.copyEmojiText(variants[index]) }
+        }
+    }
+
+    private func copyEmojiText(_ text: String) {
+        NSPasteboard.general.clearContents()
+        let copied = NSPasteboard.general.setString(text, forType: .string)
+        footer.stringValue = copied ? "Emoji copied" : "Copy failed"
+    }
+
+    @objc private func copyEmoji() {
+        guard case let .emoji(emoji) = selectedResult else { return }
+        copyEmojiText(emojiGrid.glyph(emoji))
+    }
+
+    @objc private func keepEmojiOpen() {
+        guard case let .emoji(item) = selectedResult else { return }
+        pasteIntoTarget(text: emojiGrid.glyph(item), keepOpen: true)
+    }
+
+    private func pasteIntoTarget(text: String? = nil, keepOpen: Bool = false) {
         guard let target = pasteTarget, !target.isTerminated, AXIsProcessTrusted() else {
             footer.stringValue = text == nil ? "Copied. Press ⌘V in the destination app." : "Choose Actions → Copy Emoji, or allow Accessibility to insert."
             return
         }
-        dismiss()
+        if keepOpen { panel.orderOut(nil) } else { dismiss() }
         target.activate(options: [])
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
             guard NSWorkspace.shared.frontmostApplication == target else { return }
@@ -1329,6 +1454,14 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                     event?.flags = .maskCommand
                 }
                 event?.postToPid(target.processIdentifier)
+            }
+            if keepOpen {
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
+                    guard NSWorkspace.shared.frontmostApplication == target else { return }
+                    NSApp.activate(ignoringOtherApps: true)
+                    self.panel.makeKeyAndOrderFront(nil)
+                    self.panel.makeFirstResponder(self.field)
+                }
             }
         }
     }
