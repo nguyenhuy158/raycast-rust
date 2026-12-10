@@ -54,6 +54,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private static let captureKey = "clipboardCaptureEnabled"
     private let history = ClipboardHistory(archive: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Raycast Rust/PinnedClipboard.plist"))
+    private var actionPanel: ActionPanel?
     private var snippetEditor: SnippetEditor?
     private let snippetLibrary = SnippetLibrary()
     private lazy var snippetExpansion = SnippetExpansion(snippetLibrary)
@@ -244,6 +245,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     private func dismiss() {
+        closeActions()
         fileSearch.cancel()
         panel.orderOut(nil)
         NSApp.hide(nil)
@@ -252,6 +254,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     func controlTextDidChange(_ notification: Notification) { refresh() }
 
     private func refresh() {
+        closeActions()
         let query = field.stringValue
         if browsingFiles {
             matches = []
@@ -408,6 +411,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     private func handleKey(_ key: Int) -> Bool {
+        if let actionPanel {
+            return actionPanel.handle(key, modifiers: NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? [])
+        }
         if let editor = snippetEditor {
             if key == kVK_Escape { editor.cancel(); return true }
             if [kVK_Return, kVK_ANSI_KeypadEnter].contains(key), NSApp.currentEvent?.modifierFlags.contains(.command) == true {
@@ -454,7 +460,16 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         return app
     }
 
+    private func closeActions() {
+        guard let actionPanel else { return }
+        actionPanel.removeFromSuperview()
+        self.actionPanel = nil
+        panel.makeFirstResponder(field)
+    }
+
     @objc private func showActions() {
+        if actionPanel != nil { closeActions(); return }
+        guard let container = panel.contentView else { return }
         let menu = NSMenu()
         let choices: [(String, Selector)]
         if browsingFiles {
@@ -501,7 +516,17 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             choices = [("Open Application", #selector(openSelection)), ("Show in Finder", #selector(revealSelection))]
         }
         for (title, action) in choices { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: actions.bounds.maxY), in: actions)
+        if browsingHistory {
+            let keys: [Selector: String] = [#selector(copyEntry): "\r", #selector(renameEntry): "e", #selector(pinEntry): ".", #selector(deleteEntry): "x"]
+            for item in menu.items { if let action = item.action, let key = keys[action] { item.keyEquivalent = key } }
+        }
+        let cell = table.selectedRow >= 0 ? table.view(atColumn: 0, row: table.selectedRow, makeIfNecessary: false) as? NSTableCellView : nil
+        let context = cell?.textField?.stringValue ?? section.stringValue
+        actionPanel = ActionPanel(items: menu.items, title: context, in: container, above: Layout.footerHeight) { [weak self] item in
+            guard let self else { return }
+            self.closeActions()
+            if let item, let action = item.action { NSApp.sendAction(action, to: self, from: item) }
+        }
     }
 
     @objc private func revealSelection() {

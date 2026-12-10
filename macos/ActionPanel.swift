@@ -1,0 +1,164 @@
+import AppKit
+import Carbon
+
+private final class ActionRow: NSTableRowView {
+    override func drawSelection(in dirtyRect: NSRect) {
+        NSColor.selectedContentBackgroundColor.withAlphaComponent(0.22).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5).fill()
+    }
+}
+
+final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
+    private static let width: CGFloat = 310
+    private static let inset: CGFloat = 8
+    private static let rowHeight: CGFloat = 32
+    private static let searchHeight: CGFloat = 38
+    private static let visibleRows = 8
+    private let items: [NSMenuItem]
+    private let finish: (NSMenuItem?) -> Void
+    private let box = NSBox()
+    private let search = NSTextField()
+    private let table = NSTableView()
+    private let empty = NSTextField(labelWithString: "No matching actions")
+    private var results: [NSMenuItem] = []
+
+    init(items: [NSMenuItem], title: String, in container: NSView, above footer: CGFloat, finish: @escaping (NSMenuItem?) -> Void) {
+        self.items = items
+        self.finish = finish
+        super.init(frame: container.bounds)
+        autoresizingMask = [.width, .height]
+        let heading = NSTextField(labelWithString: title)
+        heading.font = .preferredFont(forTextStyle: .caption1)
+        heading.textColor = .secondaryLabelColor
+        heading.lineBreakMode = .byTruncatingTail
+        search.placeholderString = "Search for actions…"
+        search.setAccessibilityLabel("Search for actions")
+        search.isBezeled = false
+        search.focusRingType = .none
+        search.drawsBackground = false
+        search.delegate = self
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        scroll.documentView = table
+        let column = NSTableColumn(identifier: .init("action"))
+        table.addTableColumn(column)
+        column.resizingMask = .autoresizingMask
+        table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        table.headerView = nil
+        table.rowHeight = Self.rowHeight
+        table.style = .inset
+        table.backgroundColor = .clear
+        table.setAccessibilityLabel("Available actions")
+        table.dataSource = self
+        table.delegate = self
+        table.target = self
+        table.action = #selector(clickRow)
+        let divider = NSBox()
+        divider.boxType = .separator
+        empty.textColor = .secondaryLabelColor
+        box.boxType = .custom
+        box.titlePosition = .noTitle
+        box.contentViewMargins = .zero
+        box.cornerRadius = Self.inset
+        box.fillColor = .controlBackgroundColor
+        box.borderColor = .separatorColor
+        box.borderWidth = 1
+        addSubview(box)
+        box.translatesAutoresizingMaskIntoConstraints = false
+        guard let content = box.contentView else { return }
+        for view in [heading, scroll, divider, search, empty] {
+            content.addSubview(view)
+            view.translatesAutoresizingMaskIntoConstraints = false
+        }
+        let rows = CGFloat(min(max(1, items.count), Self.visibleRows))
+        NSLayoutConstraint.activate([
+            box.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
+            box.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -(footer + Self.inset)),
+            box.widthAnchor.constraint(equalToConstant: Self.width),
+            heading.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Self.inset * 2),
+            heading.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Self.inset),
+            heading.topAnchor.constraint(equalTo: content.topAnchor, constant: Self.inset),
+            scroll.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: Self.inset),
+            scroll.heightAnchor.constraint(equalToConstant: rows * (Self.rowHeight + table.intercellSpacing.height)),
+            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            divider.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: Self.inset / 2),
+            divider.leadingAnchor.constraint(equalTo: content.leadingAnchor), divider.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            search.leadingAnchor.constraint(equalTo: heading.leadingAnchor), search.trailingAnchor.constraint(equalTo: heading.trailingAnchor),
+            search.centerYAnchor.constraint(equalTo: content.bottomAnchor, constant: -Self.searchHeight / 2),
+            content.bottomAnchor.constraint(equalTo: divider.bottomAnchor, constant: Self.searchHeight),
+            empty.centerXAnchor.constraint(equalTo: scroll.centerXAnchor), empty.centerYAnchor.constraint(equalTo: scroll.centerYAnchor)
+        ])
+        container.addSubview(self)
+        filter()
+        layoutSubtreeIfNeeded()
+        window?.makeFirstResponder(search)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func mouseDown(with event: NSEvent) {
+        if !box.frame.contains(convert(event.locationInWindow, from: nil)) { finish(nil) }
+    }
+
+    func controlTextDidChange(_ notification: Notification) { filter() }
+
+    private func filter() {
+        results = searchActions(titles: items.map(\.title), query: search.stringValue).map { items[Int($0)] }
+        table.reloadData()
+        empty.isHidden = !results.isEmpty
+        if !results.isEmpty { select(0) }
+    }
+
+    private func select(_ index: Int) {
+        guard results.indices.contains(index) else { return }
+        table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+        table.scrollRowToVisible(index)
+    }
+
+    func handle(_ key: Int, modifiers: NSEvent.ModifierFlags) -> Bool {
+        if key == kVK_Escape || (key == kVK_ANSI_K && modifiers == .command) { finish(nil); return true }
+        if modifiers == .command, let item = items.first(where: { !$0.keyEquivalent.isEmpty && $0.keyEquivalent == NSApp.currentEvent?.charactersIgnoringModifiers }) {
+            finish(item)
+            return true
+        }
+        switch key {
+        case kVK_UpArrow: select(table.selectedRow - 1)
+        case kVK_DownArrow: select(table.selectedRow + 1)
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            if results.indices.contains(table.selectedRow) { finish(results[table.selectedRow]) }
+        default: return false
+        }
+        return true
+    }
+
+    @objc private func clickRow() {
+        if results.indices.contains(table.clickedRow) { finish(results[table.clickedRow]) }
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { results.count }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { ActionRow() }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let item = results[row]
+        let label = NSTextField(labelWithString: item.title)
+        label.lineBreakMode = .byTruncatingTail
+        let shortcut = item.keyEquivalent == "\r" ? "⌘ ↵" : item.keyEquivalent.isEmpty ? (item === items.first ? "↵" : "") : "⌘ " + item.keyEquivalent.uppercased()
+        let hint = NSTextField(labelWithString: shortcut)
+        hint.textColor = .secondaryLabelColor
+        hint.font = .preferredFont(forTextStyle: .caption1)
+        let cell = NSTableCellView()
+        cell.textField = label
+        for view in [label, hint] { cell.addSubview(view); view.translatesAutoresizingMaskIntoConstraints = false }
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: Self.inset),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: hint.leadingAnchor, constant: -Self.inset),
+            label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            hint.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -Self.inset),
+            hint.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
+        ])
+        return cell
+    }
+}

@@ -52,7 +52,7 @@ See the [MVP acceptance checklist](mvp.md) for runtime evidence.
 | --- | --- | --- |
 | [Root search](https://manual.raycast.com/search-bar) | Apps, commands, quicklinks and query actions for file search, Google and Dictionary | Additional providers, favorites and suggestions |
 | [Applications](https://manual.raycast.com/applications) | Find, open, reveal in Finder | Additional management actions and preferences |
-| [Action Panel](https://manual.raycast.com/action-panel) | Application actions menu | Searchable panel and richer contextual actions |
+| [Action Panel](https://manual.raycast.com/action-panel) | Searchable in-launcher panel with fuzzy action matching, keyboard navigation and contextual clipboard shortcuts | Command configuration submenus, favorites and additional actions |
 | [Keyboard shortcuts](https://manual.raycast.com/keyboard-shortcuts) | Toggle, arrows, Return, Escape and application actions | Broader command navigation |
 
 ## Launcher settings and navigation
