@@ -9,7 +9,7 @@ The [Raycast Clipboard History manual](https://manual.raycast.com/clipboard-hist
 | Search, copy and paste | Search UI implemented. Isolated pasteboard test restores text, URLs, file references and PNG data. Direct paste into another app requires Accessibility and a focused destination. |
 | Pin, unpin and delete | A pinned image survived reloading the local archive in the fixture test. Removing it persisted. |
 | Recording controls | Start and pause are available in Actions. Recognition of concealed and transient pasteboard markers is implemented. Per-app exclusions remain pending. |
-| Entry management | Rename, edit, category filters, time-window deletion and bulk deletion remain pending. |
+| Entry management | Command–E edits the display name. Pinned names persist and the original content stays searchable. Command–P opens the type filter for text, images, files, links, emails and hex colors. Content editing and bulk deletion by time remain pending. |
 | Formats | Grouped pasteboard items are stored together. Format selection, plain-text preference and TIFF-to-PNG conversion remain pending. |
 | Image and link tools | OCR search, fast/accurate recognition, QR extraction and link previews remain pending. |
 | Other actions | System sharing, snippet creation and AI Chat handoff remain pending. |

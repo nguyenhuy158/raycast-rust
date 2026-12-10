@@ -36,6 +36,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private let history = ClipboardHistory(archive: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Raycast Rust/PinnedClipboard.plist"))
     private var browsingHistory = false
+    private let clipboardTypes = NSPopUpButton()
     private var pasteTarget: NSRunningApplication?
     private let panel = LauncherPanel(contentRect: NSRect(origin: .zero, size: Layout.size),
         styleMask: [.titled, .fullSizeContentView, .closable], backing: .buffered, defer: false)
@@ -122,7 +123,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         openButton.action = #selector(openSelection)
         actions.action = #selector(showActions)
-        let controls = NSStackView(views: [openButton, actions])
+        clipboardTypes.addItems(withTitles: ["All Types"] + ClipboardKind.allCases.map(\.rawValue))
+        clipboardTypes.setAccessibilityLabel("Filter clipboard by type")
+        clipboardTypes.target = self
+        clipboardTypes.action = #selector(filterClipboard)
+        let controls = NSStackView(views: [clipboardTypes, openButton, actions])
         controls.spacing = Layout.inset
         footer.font = .preferredFont(forTextStyle: .caption1)
         footer.textColor = .secondaryLabelColor
@@ -205,8 +210,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private func refresh() {
         let query = field.stringValue
+        clipboardTypes.isHidden = !browsingHistory
         if browsingHistory {
-            matches = history.entries.filter { query.isEmpty || $0.label.localizedCaseInsensitiveContains(query) }.map(SearchResult.clip)
+            let kind = clipboardTypes.titleOfSelectedItem.flatMap(ClipboardKind.init(rawValue:))
+            matches = history.entries.filter { $0.matches(query, kind: kind) }.map(SearchResult.clip)
         } else {
             matches = catalog.search(query: query).map(SearchResult.application)
             if query.isEmpty { matches.append(.notesCommand) }
@@ -251,14 +258,19 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     private func handleKey(_ key: Int) -> Bool {
+        if browsingHistory, key == kVK_ANSI_P, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
+            clipboardTypes.performClick(nil)
+            return true
+        }
         if browsingHistory, selectedClip != nil, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
             switch key {
             case kVK_Return, kVK_ANSI_KeypadEnter: copyEntry()
+            case kVK_ANSI_E: renameEntry()
             case kVK_ANSI_Period: pinEntry()
             case kVK_ANSI_X: deleteEntry()
             default: break
             }
-            if [kVK_Return, kVK_ANSI_KeypadEnter, kVK_ANSI_Period, kVK_ANSI_X].contains(key) { return true }
+            if [kVK_Return, kVK_ANSI_KeypadEnter, kVK_ANSI_E, kVK_ANSI_Period, kVK_ANSI_X].contains(key) { return true }
         }
         if key == kVK_ANSI_K, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
             if actions.isEnabled { showActions() }
@@ -290,7 +302,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if browsingHistory {
             var items: [(String, Selector)] = []
             if let entry = selectedClip {
-                items = [("Paste Entry", #selector(openSelection)), ("Copy Entry", #selector(copyEntry)),
+                items = [("Paste Entry", #selector(openSelection)), ("Copy Entry", #selector(copyEntry)), ("Rename Entry…", #selector(renameEntry)),
                          (entry.pinned ? "Unpin" : "Pin", #selector(pinEntry)), ("Delete Entry", #selector(deleteEntry))]
             }
             items.append((history.active ? "Pause Recording" : "Start Recording", #selector(toggleCapture)))
@@ -316,6 +328,26 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         refresh()
     }
 
+    @objc private func filterClipboard() { refresh() }
+
+    @objc private func renameEntry() {
+        guard let entry = selectedClip else { return }
+        let alert = NSAlert()
+        alert.messageText = "Rename Clipboard Entry"
+        let name = NSTextField(string: entry.customName ?? "")
+        name.placeholderString = "Name"
+        name.frame.size.width = Layout.size.width / 2
+        alert.accessoryView = name
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = name
+        alert.beginSheetModal(for: panel) { [weak self] response in
+            guard let self, response == .alertFirstButtonReturn else { return }
+            do { try self.history.rename(entry.id, to: name.stringValue) }
+            catch { self.footer.stringValue = error.localizedDescription }
+        }
+    }
+
     @objc private func pinEntry() {
         guard let entry = selectedClip else { return }
         do { try history.togglePin(entry.id) } catch { footer.stringValue = error.localizedDescription }
@@ -334,6 +366,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     @objc private func openSelection() {
         if case .notesCommand = selectedResult { panel.orderOut(nil); note.show(); return }
         if case .clipboardCommand = selectedResult {
+            clipboardTypes.selectItem(at: 0)
             browsingHistory = true
             field.stringValue = ""
             field.placeholderString = "Search clipboard history…"
@@ -386,7 +419,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             type = "Command"
             icon = NSImage(systemSymbolName: "clipboard", accessibilityDescription: nil)
         case let .clip(entry):
-            title = entry.label
+            title = entry.displayName
             type = entry.pinned ? "Pinned" : "Clipboard"
             if let image = entry.items.first?[NSPasteboard.PasteboardType.png.rawValue] ?? entry.items.first?[NSPasteboard.PasteboardType.tiff.rawValue] {
                 icon = NSImage(data: image)
