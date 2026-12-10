@@ -57,6 +57,8 @@ See the [MVP acceptance checklist](mvp.md) for runtime evidence.
 
 ## Launcher settings and navigation
 
+- [x] Root Favorites — use Actions to add or remove applications, supported built-in commands, Quicklinks and Snippets. The empty-query root lists favorites first in saved order.
+
 Unchecked items are missing in the port.
 
 - [ ] [Custom aliases and per-command shortcuts](https://manual.raycast.com/command-aliases-and-hotkeys)

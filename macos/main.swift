@@ -41,6 +41,7 @@ private enum SearchResult {
 
 private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
     private let builtInLinks = searchLinks().map { Quicklink(name: $0.name, target: $0.template, application: nil) }
+    private var favorites = Favorites()
     private var quicklinkCache = QuicklinkCache()
     private var savedLinks: [Quicklink] {
         get throws {
@@ -282,6 +283,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
             return
         }
+        var rootSection = "Results"
         var calculatorStatus: String?
         clipboardTypes.isHidden = !browsingHistory
         if browsingSnippets {
@@ -321,6 +323,23 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             else if FloatingNote.title.localizedCaseInsensitiveContains(query) { matches.insert(.notesCommand, at: 0) }
             if query.isEmpty { matches.append(.clipboardCommand) }
             else if Self.clipboardTitle.localizedCaseInsensitiveContains(query) { matches.insert(.clipboardCommand, at: 0) }
+            let favoriteSnippets = Set(favorites.ids.compactMap { id -> UUID? in
+                if case let .snippet(uuid) = id { return uuid }
+                return nil
+            })
+            if !favoriteSnippets.isEmpty {
+                matches.append(contentsOf: snippetLibrary.items.filter {
+                    favoriteSnippets.contains($0.id) && $0.matches(query)
+                }.map(SearchResult.snippet))
+            }
+            if query.isEmpty {
+                let grouped = favorites.grouped(matches, identity: favoriteID)
+                if !grouped.favorites.isEmpty {
+                    let rest: [SearchResult] = grouped.other.isEmpty ? [] : [.queryHeading(rootSection)] + grouped.other
+                    matches = grouped.favorites + rest
+                    rootSection = Favorites.title
+                }
+            }
             if let answer = CalculatorAnswer.units(query) {
                 matches.insert(.calculation(answer), at: 0)
             } else if let conversion = parseCurrency(input: query) {
@@ -342,7 +361,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         table.reloadData()
         if let first = matches.indices.first(where: { self.tableView(table, shouldSelectRow: $0) }) { select(first) }
-        section.stringValue = browsingHistory ? Self.clipboardTitle : "Results"
+        section.stringValue = browsingHistory ? Self.clipboardTitle : rootSection
         footer.stringValue = browsingHistory ? (history.active ? "Recording · esc to return" : "Recording paused") : shortcutHint ?? ""
         if matches.isEmpty && !browsingHistory { footer.stringValue = "No matching applications or commands" }
         if case .calculation = matches.first { section.stringValue = CalculatorAnswer.title }
@@ -362,6 +381,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private var selectedResult: SearchResult? {
         matches.indices.contains(table.selectedRow) ? matches[table.selectedRow] : nil
+    }
+
+    private var selectedSnippet: Snippet? {
+        if case let .snippet(item) = selectedResult { return item }
+        return nil
     }
 
     private var selectedClip: ClipboardEntry? {
@@ -435,6 +459,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
             return false
         }
+        if key == kVK_ANSI_F, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .shift],
+           selectedResult.flatMap(favoriteID) != nil {
+            toggleFavorite()
+            return true
+        }
         if browsingHistory, key == kVK_ANSI_P, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
             clipboardTypes.performClick(nil)
             return true
@@ -467,10 +496,41 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private func application(at row: Int) -> Application? {
         guard matches.indices.contains(row) else { return nil }
         guard case let .application(index) = matches[row] else { return nil }
+        return application(index: index)
+    }
+
+    private func application(index: UInt64) -> Application? {
         if let app = rows[index] { return app }
         let app = catalog.application(index: index)
         rows[index] = app
         return app
+    }
+
+    private func favoriteID(_ result: SearchResult) -> FavoriteID? {
+        switch result {
+        case let .application(index): return application(index: index).map { .application($0.path) }
+        case let .quicklink(link): return .quicklink(link.name, link.target, link.application)
+        case let .snippet(item): return .snippet(item.id)
+        case let .windowCommand(command): return .window(command.rawValue)
+        case .fileCommand: return .searchFiles
+        case .emojiCommand: return .emojiPicker
+        case .clipboardCommand: return .clipboardHistory
+        case .createQuicklink: return .createQuicklink
+        case .createSnippet: return .createSnippet
+        case .searchSnippets(""): return .searchSnippets
+        case .focusCommand: return .focus
+        case .notesCommand: return .notes
+        default: return nil
+        }
+    }
+
+    @objc private func toggleFavorite() {
+        guard let id = selectedResult.flatMap(favoriteID) else { return }
+        do {
+            try favorites.toggle(id)
+            refresh()
+            if let index = matches.firstIndex(where: { favoriteID($0) == id }) { select(index) }
+        } catch { footer.stringValue = error.localizedDescription }
     }
 
     private func closeActions() {
@@ -487,14 +547,16 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         let choices: [(String, Selector)]
         if browsingFiles {
             choices = [("Open", #selector(openSelection)), (FileViewer.revealTitle(), #selector(revealFile))]
-        } else if browsingSnippets {
+        } else if browsingSnippets || selectedSnippet != nil {
             var items: [(String, Selector)] = []
             if case .snippet = selectedResult {
                 if canInsert { items.append(("Paste Snippet", #selector(openSelection))) }
                 items += [("Copy Snippet", #selector(copySnippet)), ("Edit Snippet…", #selector(editSnippet)), ("Delete Snippet…", #selector(deleteSnippet))]
             }
-            items.append((Snippet.createTitle, #selector(createSnippet)))
-            items.append((UserDefaults.standard.bool(forKey: SnippetLibrary.expansionKey) ? "Disable Keyword Expansion" : "Enable Keyword Expansion", #selector(toggleSnippetExpansion)))
+            if browsingSnippets {
+                items.append((Snippet.createTitle, #selector(createSnippet)))
+                items.append((UserDefaults.standard.bool(forKey: SnippetLibrary.expansionKey) ? "Disable Keyword Expansion" : "Enable Keyword Expansion", #selector(toggleSnippetExpansion)))
+            }
             choices = items
         } else if browsingHistory {
             var items: [(String, Selector)] = []
@@ -525,12 +587,20 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             choices = [(action.rawValue, #selector(openSelection))]
         } else if browsingEmoji {
             choices = canInsert ? [("Insert Emoji", #selector(openSelection)), ("Copy Emoji", #selector(copyEmoji))] : [("Copy Emoji", #selector(copyEmoji))]
+        } else if case .quicklink = selectedResult {
+            choices = [("Open Quicklink", #selector(openSelection))]
         } else if application(at: table.selectedRow) == nil {
             choices = [("Open Command", #selector(openSelection))]
         } else {
             choices = [("Open Application", #selector(openSelection)), (FileViewer.revealTitle(), #selector(revealSelection))]
         }
         for (title, action) in choices { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self }
+        if let id = selectedResult.flatMap(favoriteID) {
+            let title = favorites.ids.contains(id) ? Favorites.removeTitle : Favorites.addTitle
+            let item = menu.addItem(withTitle: title, action: #selector(toggleFavorite), keyEquivalent: Favorites.shortcut)
+            item.keyEquivalentModifierMask = [.command, .shift]
+            item.target = self
+        }
         if browsingHistory {
             let keys: [Selector: String] = [#selector(copyEntry): "\r", #selector(renameEntry): "e", #selector(pinEntry): ".", #selector(deleteEntry): "x"]
             for item in menu.items { if let action = item.action, let key = keys[action] { item.keyEquivalent = key } }
