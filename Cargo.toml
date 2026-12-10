@@ -1,6 +1,6 @@
 [package]
 name = "raycast-rust"
-version = "0.7.1"
+version = "0.8.0"
 edition = "2021"
 
 [lib]
@@ -16,6 +16,7 @@ path = "src/bin/uniffi-bindgen.rs"
 required-features = ["bindings"]
 
 [dependencies]
+emojis = "0.9.1"
 uniffi = "0.32.2"
 
 [profile.release]

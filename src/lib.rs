@@ -71,3 +71,57 @@ pub fn search_links() -> Vec<SearchLink> {
     })
     .collect()
 }
+
+#[derive(uniffi::Record)]
+pub struct EmojiMatch {
+    pub glyph: String,
+    pub name: String,
+}
+
+#[uniffi::export]
+pub fn search_emoji(query: String) -> Vec<EmojiMatch> {
+    const LIMIT: usize = 100;
+    let term = query.trim().trim_matches(':').to_lowercase();
+    let mut matches: Vec<_> = emojis::iter()
+        .filter_map(|emoji| {
+            let name = emoji.name().to_lowercase();
+            let score = if emoji.as_str() == term
+                || name == term
+                || emoji.shortcodes().any(|alias| alias == term)
+            {
+                0
+            } else if name.starts_with(&term) {
+                1
+            } else if name.contains(&term) || emoji.shortcodes().any(|alias| alias.contains(&term))
+            {
+                2
+            } else {
+                return None;
+            };
+            Some((score, emoji))
+        })
+        .collect();
+    matches.sort_by_key(|(score, _)| *score);
+    matches
+        .into_iter()
+        .take(LIMIT)
+        .map(|(_, emoji)| EmojiMatch {
+            glyph: emoji.as_str().to_owned(),
+            name: emoji.name().to_owned(),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod emoji_tests {
+    use super::*;
+
+    #[test]
+    fn finds_named_and_aliased_emoji() {
+        for query in ["Rocket", ":rocket:", "🚀"] {
+            assert_eq!(search_emoji(query.into())[0].glyph, "🚀");
+        }
+        assert_eq!(search_emoji(":tada:".into())[0].glyph, "🎉");
+        assert!(search_emoji("no-such-emoji-name".into()).is_empty());
+    }
+}
