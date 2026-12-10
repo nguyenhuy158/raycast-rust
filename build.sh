@@ -2,9 +2,11 @@
 set -eu
 cd "$(dirname "$0")"
 app="target/Raycast Rust.app"
-cargo build --release --locked
-mkdir -p "$app/Contents/MacOS"
-cp target/release/raycast-rust "$app/Contents/MacOS/"
+bindings="target/swift-bindings"
+mkdir -p "$bindings" "$app/Contents/MacOS"
+cargo build --locked --release --lib
+cargo run --quiet --locked --features bindings --bin uniffi-bindgen -- generate --library target/release/liblauncher_core.dylib --language swift --out-dir "$bindings"
+swiftc -O -I "$bindings" -Xcc "-fmodule-map-file=$bindings/launcher_coreFFI.modulemap" "$bindings/launcher_core.swift" macos/main.swift target/release/liblauncher_core.a -o "$app/Contents/MacOS/raycast-rust"
 cp Info.plist "$app/Contents/"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"

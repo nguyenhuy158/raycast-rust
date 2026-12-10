@@ -10,9 +10,13 @@ The first release covers the daily launcher loop. Comparison on macOS 14.7.6 (Ap
 - [x] Show an empty result for an unmatched query, dismiss with Escape, then reopen.
 - [x] Build in release mode, verify the bundle signature, run format, Clippy and tests.
 
+## Native interface and Rust core
+
+Version 0.2.0 uses Swift/AppKit for the window, keyboard input, installed app icons and Launch Services. Rust owns discovery, the in-memory catalog and ranking. UniFFI generates the Swift bindings at build time. The app links the Rust core statically and resolves display data for visible rows on demand.
+
 ## Performance
 
-On the test Mac, indexing 139 local app bundles took 1.69 ms. Across 2,000 queries over that in-memory index, median lookup took 11.3 µs and p95 took 16.6 µs. This measures ranking and result collection. Window rendering and the selected application's startup are separate. The release executable measured 425,936 bytes. One process sample after launch measured about 63 MiB RSS.
+On the test Mac, indexing 139 local app bundles took 10.05 ms in the 0.2.0 release test. Across 2,000 queries over that in-memory index, median lookup took 11.1 µs and p95 took 16.2 µs. This measures ranking and result collection. Window rendering and the selected application's startup are separate. The release executable measured 1,820,032 bytes. One process sample after launch measured about 66 MiB RSS.
 
 ```sh
 cargo test --release --locked benchmark_installed_app_search -- --nocapture
