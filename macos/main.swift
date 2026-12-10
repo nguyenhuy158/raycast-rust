@@ -20,9 +20,21 @@ private class LauncherPanel: NSPanel {
     }
 }
 
+private enum SearchResult {
+    case application(UInt64)
+    case clipboardCommand
+    case clip(ClipboardEntry)
+}
+
 private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
     private let catalog = Catalog()
-    private var matches: [UInt64] = []
+    private var matches: [SearchResult] = []
+    private static let clipboardTitle = "Clipboard History"
+    private static let captureKey = "clipboardCaptureEnabled"
+    private let history = ClipboardHistory(archive: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Raycast Rust/PinnedClipboard.plist"))
+    private var browsingHistory = false
+    private var pasteTarget: NSRunningApplication?
     private let panel = LauncherPanel(contentRect: NSRect(origin: .zero, size: Layout.size),
         styleMask: [.titled, .fullSizeContentView, .closable], backing: .buffered, defer: false)
     private let field = NSTextField()
@@ -55,6 +67,13 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             panel.standardWindowButton(button)?.isHidden = true
         }
         panel.handleKey = { [weak self] in self?.handleKey($0) ?? false }
+        history.changed = { [weak self] in
+            guard let self, self.browsingHistory, self.panel.isVisible else { return }
+            let id = self.selectedClip?.id
+            self.refresh()
+            if let id, let index = self.matches.firstIndex(where: { if case let .clip(entry) = $0 { return entry.id == id }; return false }) { self.select(index) }
+        }
+        if UserDefaults.standard.bool(forKey: Self.captureKey) { history.start() }
         configureContent()
         panel.center()
         registerShortcut()
@@ -163,6 +182,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     private func show() {
+        if let front = NSWorkspace.shared.frontmostApplication, front != .current { pasteTarget = front }
+        browsingHistory = false
+        field.placeholderString = "Search applications and commands…"
         field.stringValue = ""
         refresh()
         NSApp.activate(ignoringOtherApps: true)
@@ -178,13 +200,42 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     func controlTextDidChange(_ notification: Notification) { refresh() }
 
     private func refresh() {
-        matches = catalog.search(query: field.stringValue)
+        let query = field.stringValue
+        if browsingHistory {
+            matches = history.entries.filter { query.isEmpty || $0.label.localizedCaseInsensitiveContains(query) }.map(SearchResult.clip)
+        } else {
+            matches = catalog.search(query: query).map(SearchResult.application)
+            if query.isEmpty { matches.append(.clipboardCommand) }
+            else if Self.clipboardTitle.localizedCaseInsensitiveContains(query) { matches.insert(.clipboardCommand, at: 0) }
+        }
         table.reloadData()
         if !matches.isEmpty { select(0) }
-        section.stringValue = field.stringValue.isEmpty ? "Applications" : "Results"
-        footer.stringValue = matches.isEmpty ? "No matching applications" : shortcutHint ?? "Raycast Rust"
-        actions.isEnabled = !matches.isEmpty
-        openButton.isEnabled = !matches.isEmpty
+        section.stringValue = browsingHistory ? Self.clipboardTitle : "Results"
+        footer.stringValue = browsingHistory ? (history.active ? "Recording · esc to return" : "Recording paused") : shortcutHint ?? "Raycast Rust"
+        if matches.isEmpty && !browsingHistory { footer.stringValue = "No matching applications or commands" }
+        actions.isEnabled = browsingHistory || !matches.isEmpty
+        openButton.isEnabled = !matches.isEmpty || (browsingHistory && !history.active)
+        updatePrimaryAction()
+    }
+
+    private var selectedResult: SearchResult? {
+        matches.indices.contains(table.selectedRow) ? matches[table.selectedRow] : nil
+    }
+
+    private var selectedClip: ClipboardEntry? {
+        if case let .clip(entry) = selectedResult { return entry }
+        return nil
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) { updatePrimaryAction() }
+
+    private func updatePrimaryAction() {
+        switch selectedResult {
+        case .application: openButton.title = "Open Application  ↵"
+        case .clipboardCommand: openButton.title = "Open Command  ↵"
+        case .clip: openButton.title = "Paste Entry  ↵"
+        case nil: openButton.title = browsingHistory && !history.active ? "Start Recording" : "Open"
+        }
     }
 
     private func select(_ row: Int) {
@@ -194,12 +245,22 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     private func handleKey(_ key: Int) -> Bool {
+        if browsingHistory, selectedClip != nil, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
+            switch key {
+            case kVK_Return, kVK_ANSI_KeypadEnter: copyEntry()
+            case kVK_ANSI_Period: pinEntry()
+            case kVK_ANSI_X: deleteEntry()
+            default: break
+            }
+            if [kVK_Return, kVK_ANSI_KeypadEnter, kVK_ANSI_Period, kVK_ANSI_X].contains(key) { return true }
+        }
         if key == kVK_ANSI_K, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
             if actions.isEnabled { showActions() }
             return true
         }
         switch key {
-        case kVK_Escape: dismiss()
+        case kVK_Escape:
+            if browsingHistory { show() } else { dismiss() }
         case kVK_Return, kVK_ANSI_KeypadEnter: openSelection()
         case kVK_UpArrow: select(table.selectedRow - 1)
         case kVK_DownArrow: select(table.selectedRow + 1)
@@ -210,7 +271,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private func application(at row: Int) -> Application? {
         guard matches.indices.contains(row) else { return nil }
-        let index = matches[row]
+        guard case let .application(index) = matches[row] else { return nil }
         if let app = rows[index] { return app }
         let app = catalog.application(index: index)
         rows[index] = app
@@ -218,11 +279,22 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     @objc private func showActions() {
-        guard application(at: table.selectedRow) != nil else { return }
         let menu = NSMenu()
-        for (title, action) in [("Open Application", #selector(openSelection)), ("Show in Finder", #selector(revealSelection))] {
-            menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        let choices: [(String, Selector)]
+        if browsingHistory {
+            var items: [(String, Selector)] = []
+            if let entry = selectedClip {
+                items = [("Paste Entry", #selector(openSelection)), ("Copy Entry", #selector(copyEntry)),
+                         (entry.pinned ? "Unpin" : "Pin", #selector(pinEntry)), ("Delete Entry", #selector(deleteEntry))]
+            }
+            items.append((history.active ? "Pause Recording" : "Start Recording", #selector(toggleCapture)))
+            choices = items
+        } else if case .clipboardCommand = selectedResult {
+            choices = [("Open Command", #selector(openSelection))]
+        } else {
+            choices = [("Open Application", #selector(openSelection)), ("Show in Finder", #selector(revealSelection))]
         }
+        for (title, action) in choices { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: actions.bounds.maxY), in: actions)
     }
 
@@ -232,7 +304,54 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: app.path)])
     }
 
+    @objc private func toggleCapture() {
+        if history.active { history.stop() } else { history.start() }
+        UserDefaults.standard.set(history.active, forKey: Self.captureKey)
+        refresh()
+    }
+
+    @objc private func pinEntry() {
+        guard let entry = selectedClip else { return }
+        do { try history.togglePin(entry.id) } catch { footer.stringValue = error.localizedDescription }
+    }
+
+    @objc private func deleteEntry() {
+        guard let entry = selectedClip else { return }
+        do { try history.remove(entry.id) } catch { footer.stringValue = error.localizedDescription }
+    }
+
+    @objc private func copyEntry() {
+        guard let entry = selectedClip else { return }
+        footer.stringValue = history.restore(entry) ? "Copied" : "Copy failed"
+    }
+
     @objc private func openSelection() {
+        if case .clipboardCommand = selectedResult {
+            browsingHistory = true
+            field.stringValue = ""
+            field.placeholderString = "Search clipboard history…"
+            refresh()
+            return
+        }
+        if browsingHistory {
+            guard let entry = selectedClip else { if !history.active { toggleCapture() }; return }
+            guard history.restore(entry) else { footer.stringValue = "Copy failed"; return }
+            guard let target = pasteTarget, !target.isTerminated, AXIsProcessTrusted() else {
+                footer.stringValue = "Copied. Press ⌘V in the destination app."
+                return
+            }
+            dismiss()
+            target.activate(options: [])
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
+                guard NSWorkspace.shared.frontmostApplication == target else { return }
+                for down in [true, false] {
+                    let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: down)
+                    event?.flags = .maskCommand
+                    event?.postToPid(target.processIdentifier)
+                }
+            }
+            return
+        }
         guard let app = application(at: table.selectedRow) else { return }
         if NSWorkspace.shared.open(URL(fileURLWithPath: app.path)) { dismiss() }
         else { footer.stringValue = "Could not open " + app.name }
@@ -241,7 +360,27 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     func numberOfRows(in tableView: NSTableView) -> Int { matches.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard let app = application(at: row) else { return nil }
+        guard matches.indices.contains(row) else { return nil }
+        let title: String
+        let type: String
+        let icon: NSImage?
+        switch matches[row] {
+        case .application:
+            guard let app = application(at: row) else { return nil }
+            title = app.name
+            type = "Application"
+            icon = NSWorkspace.shared.icon(forFile: app.path)
+        case .clipboardCommand:
+            title = Self.clipboardTitle
+            type = "Command"
+            icon = NSImage(systemSymbolName: "clipboard", accessibilityDescription: nil)
+        case let .clip(entry):
+            title = entry.label
+            type = entry.pinned ? "Pinned" : "Clipboard"
+            if let image = entry.items.first?[NSPasteboard.PasteboardType.png.rawValue] ?? entry.items.first?[NSPasteboard.PasteboardType.tiff.rawValue] {
+                icon = NSImage(data: image)
+            } else { icon = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil) }
+        }
         let cell: NSTableCellView
         if let reused = tableView.makeView(withIdentifier: Layout.cellID, owner: self) as? NSTableCellView {
             cell = reused
@@ -250,7 +389,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             cell.identifier = Layout.cellID
             let image = NSImageView()
             let label = NSTextField(labelWithString: "")
-            let kind = NSTextField(labelWithString: "Application")
+            let kind = NSTextField(labelWithString: type)
+            kind.identifier = Layout.cellID
             kind.textColor = .secondaryLabelColor
             for view in [image, label, kind] {
                 cell.addSubview(view)
@@ -270,8 +410,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
             ])
         }
-        cell.textField?.stringValue = app.name
-        cell.imageView?.image = NSWorkspace.shared.icon(forFile: app.path)
+        cell.textField?.stringValue = title
+        (cell.subviews.first { $0.identifier == Layout.cellID } as? NSTextField)?.stringValue = type
+        cell.imageView?.image = icon
         return cell
     }
 }
