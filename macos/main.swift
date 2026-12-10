@@ -36,7 +36,7 @@ private class LauncherPanel: NSPanel {
 private enum SearchResult {
     case systemCommand(SystemCommand)
     case windowCommand(WindowCommand)
-    case scheduleCommand, createCalendarEvent, calendarEnable, calendarSettings, calendarEvent(ScheduleEvent)
+    case scheduleCommand, createCalendarEvent, calendarEnable, calendarSettings, calendarEvent(ScheduleEvent), meetingReminder(ScheduleEvent)
     case screenshotSearch, screenshotLatest
     case fileCommand, file(FoundFile)
     case calculation(CalculatorAnswer)
@@ -107,6 +107,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
     private lazy var eventEditor = CalendarEventEditor(schedule: schedule)
     private var wantsCalendarEditor = false
+    private var reminderTimer: Timer?
     private var browsingSchedule = false
     private var browsingFiles = false
     private var browsingSnippets = false
@@ -173,7 +174,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         schedule.changed = { [weak self] in
             guard let self else { return }
             self.calendarMenu.update()
-            guard self.browsingSchedule else { return }
+            guard self.browsingSchedule else { self.updateRootReminder(); return }
             self.refresh()
             if self.wantsCalendarEditor, !self.schedule.fetching, self.schedule.access == .available {
                 self.wantsCalendarEditor = false
@@ -339,9 +340,38 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(field)
+        reminderTimer?.invalidate()
+        if schedule.remindersEnabled, schedule.access == .available {
+            schedule.reload(keepingSnapshot: calendarMenu.showing)
+            reminderTimer = Timer.scheduledTimer(withTimeInterval: Schedule.minute, repeats: true) { [weak self] _ in
+                guard let self, self.canUpdateRootReminder, !self.schedule.fetching else { return }
+                self.schedule.reload(keepingSnapshot: true)
+            }
+        }
+    }
+
+    private var canUpdateRootReminder: Bool {
+        panel.isVisible && panel.attachedSheet == nil && actionPanel == nil && snippetEditor == nil
+            && field.stringValue.isEmpty && !browsingSchedule && !browsingFiles && !browsingSnippets
+            && !browsingEmoji && !browsingHistory && noteSearchID == nil
+    }
+
+    private func updateRootReminder() {
+        guard canUpdateRootReminder else { return }
+        let previous: ScheduleEvent?
+        if case let .meetingReminder(event) = matches.first { previous = event } else { previous = nil }
+        let next = schedule.reminder()
+        guard previous?.id != next?.id || previous?.start != next?.start || previous?.title != next?.title else { return }
+        let row = table.selectedRow
+        let previousCount = matches.count
+        refresh()
+        let adjusted = row + matches.count - previousCount
+        if row > 0, matches.indices.contains(adjusted) { select(adjusted) }
     }
 
     private func dismiss() {
+        reminderTimer?.invalidate()
+        reminderTimer = nil
         closeScreenshotSearch()
         panel.filePreview.close(returnToSearch: false)
         wantsCalendarEditor = false
@@ -494,6 +524,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                     rootSection = Favorites.title
                 }
             }
+            if query.isEmpty, let event = schedule.reminder() {
+                matches.insert(contentsOf: [.meetingReminder(event), .queryHeading(rootSection)], at: 0)
+                rootSection = Schedule.reminderTitle
+            }
             if let answer = CalculatorAnswer.units(query) {
                 matches.insert(.calculation(answer), at: 0)
             } else if let conversion = parseCurrency(input: query) {
@@ -574,6 +608,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         switch selectedResult {
         case .calculation: openButton.title = CalculatorAnswer.copyTitle + "  ↵"
         case .systemCommand, .windowCommand: openButton.title = "Run Command  ↵"
+        case .meetingReminder: openButton.title = Schedule.joinTitle + "  ↵"
         case .calendarEvent: openButton.title = "Open Event  ↵"
         case .calendarEnable: openButton.title = "Enable Access  ↵"
         case .calendarSettings: openButton.title = "Open Settings  ↵"
@@ -888,11 +923,14 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             if schedule.access == .available {
                 items.append((Schedule.createTitle, #selector(showCalendarEditor)))
                 items.append((Schedule.selectTitle, #selector(chooseCalendars)))
+                items.append((schedule.remindersEnabled ? Schedule.hideReminder : Schedule.showReminder, #selector(toggleRootReminder)))
                 items.append((calendarMenu.enabled ? CalendarMenu.hideTitle : CalendarMenu.showTitle, #selector(toggleCalendarMenu)))
             }
             items.append(("Refresh Schedule", #selector(refreshSchedule)))
             if schedule.enabled { items.append(("Disable Calendar Access", #selector(disableSchedule))) }
             choices = items
+        } else if case .meetingReminder = selectedResult {
+            choices = [(Schedule.joinTitle, #selector(openSelection))]
         } else if noteSearchID != nil {
             if case let .noteDocument(document) = selectedResult {
                 choices = [("Open Note", #selector(openSelection)), (document.pinnedAt == nil ? FloatingNote.pinTitle : FloatingNote.unpinTitle, #selector(toggleSelectedNotePin))]
@@ -1328,6 +1366,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         calendarMenu.setEnabled(false)
         schedule.disable()
     }
+    @objc private func toggleRootReminder() { schedule.remindersEnabled.toggle() }
     @objc private func toggleCalendarMenu() { calendarMenu.setEnabled(!calendarMenu.enabled) }
 
     @objc private func joinSelectedEvent() {
@@ -1346,6 +1385,12 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     @objc private func openSelection() {
+        if case let .meetingReminder(selected) = selectedResult {
+            guard let event = schedule.reminder(), event.id == selected.id, event.start == selected.start,
+                  let url = ScheduleEvent.conference(event.meeting) else { refresh(); return }
+            if NSWorkspace.shared.open(url) { dismiss() } else { footer.stringValue = "Could not open this meeting link." }
+            return
+        }
         if case .createCalendarEvent = selectedResult { openSchedule(create: true); return }
         if case .scheduleCommand = selectedResult { openSchedule(create: false); return }
         if case .calendarEnable = selectedResult { schedule.enable(); return }
@@ -1900,6 +1945,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
             type = "Calendar"
             icon = NSImage(systemSymbolName: "calendar", accessibilityDescription: nil)
+        case let .meetingReminder(event):
+            title = event.title
+            type = DateFormatter.localizedString(from: event.start, dateStyle: .none, timeStyle: .short)
+            icon = NSImage(systemSymbolName: "video", accessibilityDescription: Schedule.joinTitle)
         case let .calendarEvent(event):
             title = event.title
             type = event.time

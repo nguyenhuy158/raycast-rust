@@ -180,6 +180,27 @@ final class Schedule {
         self.source = source
     }
 
+    static let reminderTitle = "Upcoming Meeting"
+    static let joinTitle = "Join Meeting"
+    static let showReminder = "Show Upcoming Meeting in Root Search"
+    static let hideReminder = "Hide Upcoming Meeting from Root Search"
+    static let minute: TimeInterval = 60
+    private static let reminderWindow = 10 * minute
+    private static let reminderKey = "calendarRootReminderEnabled"
+
+    var remindersEnabled: Bool {
+        get { defaults.bool(forKey: Self.reminderKey) }
+        set { defaults.set(newValue, forKey: Self.reminderKey) }
+    }
+
+    func reminder(at now: Date = Date()) -> ScheduleEvent? {
+        guard remindersEnabled, access == .available else { return nil }
+        return events.first { event in
+            !event.allDay && event.end > now && abs(event.start.timeIntervalSince(now)) <= Self.reminderWindow
+                && ScheduleEvent.conference(event.meeting) != nil
+        }
+    }
+
     var selected: Set<String>? { defaults.stringArray(forKey: Self.selectionKey).map(Set.init) }
 
     func select(_ ids: Set<String>?) {
@@ -211,6 +232,7 @@ final class Schedule {
     }
 
     func disable() {
+        remindersEnabled = false
         defaults.set(false, forKey: Self.enabledKey)
         clear()
         changed?()
