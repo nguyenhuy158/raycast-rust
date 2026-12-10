@@ -2,6 +2,8 @@
 
 A native macOS application launcher with a Swift/AppKit interface and a statically linked Rust search core. Open the app once, then press **Control–Option–Space**, type an application name, and press **Return**. Use the arrow keys to select, Escape to dismiss, and Command–Q to quit. Quit and relaunch after installing new applications to refresh the index.
 
+Type an expression such as `24*7` or a conversion such as `100 USD to JPY` directly in the launcher. Press **Return** to copy the result. Currency conversions show the reference rate date.
+
 Search for **Raycast Notes** to open a floating Markdown scratchpad. Headings and lists are styled while you type. Your note saves locally and reopens with the command.
 
 Search for **Clipboard History**, press Return, then choose **Start Recording**. Search captured entries and use **⌘K** to copy, pin, delete or pause. Unpinned entries last for the session. Direct paste requires macOS Accessibility permission.
