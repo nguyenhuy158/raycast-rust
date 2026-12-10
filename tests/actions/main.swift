@@ -8,6 +8,8 @@ let rootSearch = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 40))
 host.addSubview(rootSearch)
 let items = ["Paste Entry", "Copy Text", "Copy QR Code"].map { NSMenuItem(title: $0, action: nil, keyEquivalent: "") }
 items.last?.representedObject = "qr"
+items.last?.keyEquivalent = "c"
+items.last?.keyEquivalentModifierMask = [.control, .shift]
 var chosen: NSMenuItem?
 var closed = false
 let panel = ActionPanel(items: items, title: "Image sample", in: host, above: 40) { item in
@@ -26,6 +28,10 @@ func search(_ text: String) {
     panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: filter))
 }
 
+let row = panel.tableView(NSTableView(), viewFor: nil, row: 2)!
+precondition(row.accessibilityLabel() == "Copy QR Code ⌃ ⇧ C")
+let labels = allSubviews(row).compactMap { ($0 as? NSTextField)?.stringValue }
+precondition(labels.contains("⌃") && labels.contains("⇧") && labels.contains("C") && !labels.contains("⌘"))
 let fullHeight = card.frame.height
 search("cqc")
 panel.layoutSubtreeIfNeeded()
