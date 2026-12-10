@@ -952,7 +952,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 DispatchQueue.main.async {
                     self.importingClipboard = false
                     switch result {
-                    case .success(let batch): self.previewClipboardImport(batch)
+                    case .success(let batch):
+                        self.refresh()
+                        self.previewClipboardImport(batch)
                     case .failure(let error):
                         let alert = NSAlert()
                         alert.messageText = "Could not read Clipboard History"
@@ -975,7 +977,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         let alert = NSAlert()
         alert.messageText = "Import Clipboard History?"
         let pinned = batch.rows.filter(\.pinned).count
-        alert.informativeText = "\(batch.rows.count) text entries, including \(pinned) pinned. Entries reduced to plain text: \(batch.textOnly). Unsupported entries skipped: \(batch.skipped), including \(batch.skippedPins) pinned."
+        alert.informativeText = "\(batch.rows.count) text entries, including \(pinned) pinned. Entries with omitted formats: \(batch.partial). Unsupported entries skipped: \(batch.skipped), including \(batch.skippedPins) pinned."
         if !batch.rows.isEmpty { alert.addButton(withTitle: "Import") }
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: panel) { [weak self] response in
