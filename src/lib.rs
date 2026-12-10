@@ -1,6 +1,7 @@
 mod calculator;
 mod catalog;
 mod file_search;
+mod focus;
 mod snippets;
 
 use std::sync::Arc;

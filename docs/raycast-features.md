@@ -25,7 +25,7 @@ The 13 features below follow the [Raycast homepage footer](https://www.raycast.c
 
 - [ ] [Raycast AI](https://www.raycast.com/core-features/ai)
 - [ ] [Raycast Notes](https://www.raycast.com/core-features/notes) — one persistent floating Markdown note with heading and list formatting.
-- [ ] [Raycast Focus](https://www.raycast.com/core-features/focus)
+- [ ] [Raycast Focus](https://www.raycast.com/core-features/focus) — Start Focus Session accepts a goal and 1–1440 minutes or No Limit. The floating panel shows the countdown, supports early completion, and restores a live session after relaunch. Timed sessions use wall-clock time. App/site block and allow lists, reusable categories, pause on sleep, pause/resume, editing, and menu-bar controls remain open.
 - [ ] [Clipboard History](https://www.raycast.com/core-features/clipboard-history)
 - [ ] [Window Management](https://www.raycast.com/core-features/window-management)
 - [ ] [Snippets](https://www.raycast.com/core-features/snippets) — Create Snippet saves a name, multiline text and an optional keyword. Search Snippets supports copy, paste, edit and delete. Use Actions → Enable Keyword Expansion for accessible editable fields. A snippet with keyword `td` and text `{date format="yyyyMMdd"}_` expands to the local date followed by an underscore. Rich text, sharing and additional placeholders remain open.

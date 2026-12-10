@@ -33,6 +33,7 @@ private enum SearchResult {
     case quicklink(Quicklink)
     case emoji(EmojiMatch)
     case emojiCommand
+    case focusCommand
     case notesCommand
     case clip(ClipboardEntry)
 }
@@ -47,6 +48,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
     private let currency = CurrencyCalculator()
     private let catalog = Catalog()
+    private let focusStore = FocusStore()
+    private lazy var focus = FocusPanel(store: focusStore)
     private lazy var note = FloatingNote()
     private var matches: [SearchResult] = []
     private static let emojiTitle = "Emoji Picker"
@@ -108,7 +111,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         configureContent()
         panel.center()
         registerShortcut()
-        show()
+        if focusStore.current != nil { focus.show() } else { show() }
     }
 
     private func configureContent() {
@@ -305,6 +308,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 if query.isEmpty { matches.append(result) }
                 else if title.localizedCaseInsensitiveContains(query) { matches.insert(result, at: 0) }
             }
+            let focusTitle = focusStore.current == nil ? FocusStore.startTitle : FocusStore.activeTitle
+            if query.isEmpty { matches.append(.focusCommand) }
+            else if focusTitle.localizedCaseInsensitiveContains(query) { matches.insert(.focusCommand, at: 0) }
             if query.isEmpty { matches.append(.notesCommand) }
             else if FloatingNote.title.localizedCaseInsensitiveContains(query) { matches.insert(.notesCommand, at: 0) }
             if query.isEmpty { matches.append(.clipboardCommand) }
@@ -376,7 +382,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .emoji: openButton.title = canInsert ? "Insert Emoji  ↵" : "Copy Emoji  ↵"
         case .application: openButton.title = "Open Application  ↵"
         case .quicklink: openButton.title = "Open Quicklink  ↵"
-        case .emojiCommand, .createQuicklink, .notesCommand, .clipboardCommand: openButton.title = "Open Command  ↵"
+        case .emojiCommand, .createQuicklink, .notesCommand, .focusCommand, .clipboardCommand: openButton.title = "Open Command  ↵"
         case .clip: openButton.title = "Paste Entry  ↵"
         case nil: openButton.title = browsingHistory && !history.active ? "Start Recording" : "Open"
         }
@@ -663,6 +669,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             if canInsert { pasteIntoTarget(text: emoji.glyph) } else { copyEmoji() }
             return
         }
+        if case .focusCommand = selectedResult { panel.orderOut(nil); focus.show(); return }
         if case .notesCommand = selectedResult { panel.orderOut(nil); note.show(); return }
         if case .clipboardCommand = selectedResult {
             clipboardTypes.selectItem(at: 0)
@@ -861,6 +868,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             title = Self.emojiTitle
             type = "Command"
             icon = NSImage(systemSymbolName: "face.smiling", accessibilityDescription: nil)
+        case .focusCommand:
+            title = focusStore.current == nil ? FocusStore.startTitle : FocusStore.activeTitle
+            icon = NSImage(systemSymbolName: "scope", accessibilityDescription: nil)
+            type = "Command"
         case .notesCommand:
             title = FloatingNote.title
             type = "Command"
