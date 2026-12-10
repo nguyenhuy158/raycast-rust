@@ -32,7 +32,7 @@ The 13 features below follow the [Raycast homepage footer](https://www.raycast.c
 - [ ] [File Search](https://www.raycast.com/core-features/file-search) — Search Files queries the local Spotlight index by name in the home folder and Applications. Results show kind, size, modification date and the selected parent folder. Return opens the selected item. Actions reveals the selection in the configured macOS file viewer and shows its name, such as Show in Finder. Inline root results, recent files, configurable scopes, ignore files, content search and Quick Look remain open.
 - [ ] [Quicklinks](https://www.raycast.com/core-features/quicklinks)
 - [ ] [Calculator](https://www.raycast.com/core-features/calculator) — root search evaluates arithmetic, dated currency rates and scalar unit conversions such as `10ft in m` and `32°F to °C`. Physical units work offline. Calendar, time-zone and compound expression coverage remains open.
-- [ ] [Calendar](https://www.raycast.com/core-features/calendar)
+- [ ] [Calendar](https://www.raycast.com/core-features/calendar) — My Schedule reads current and upcoming events for seven days after explicit Calendar authorization. Search titles, open an event in Calendar or join supported Google Meet, Zoom, Teams and Webex HTTPS links. Creating events, invitations, calendar selection, root reminders, auto-join and menu bar agenda remain open.
 - [ ] [System](https://www.raycast.com/core-features/system)
 - [ ] [Emoji Picker](https://www.raycast.com/core-features/emoji-picker)
 - [ ] [Raycast MCP](https://manual.raycast.com/ai/model-context-protocol#raycast-mcp-server)

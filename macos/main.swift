@@ -22,6 +22,7 @@ private class LauncherPanel: NSPanel {
 
 private enum SearchResult {
     case windowCommand(WindowCommand)
+    case scheduleCommand, calendarEnable, calendarSettings, calendarEvent(ScheduleEvent)
     case fileCommand, file(FoundFile)
     case calculation(CalculatorAnswer)
     case queryHeading(String)
@@ -65,6 +66,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private let snippetLibrary = SnippetLibrary()
     private lazy var snippetExpansion = SnippetExpansion(snippetLibrary)
     private let fileSearch = FileSearch()
+    private let schedule = Schedule()
+    private var browsingSchedule = false
     private var browsingFiles = false
     private var browsingSnippets = false
     private var browsingEmoji = false
@@ -117,6 +120,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         if UserDefaults.standard.bool(forKey: Self.captureKey) { history.start() }
         if UserDefaults.standard.bool(forKey: SnippetLibrary.expansionKey) { _ = snippetExpansion.start() }
+        schedule.changed = { [weak self] in if let self, self.browsingSchedule { self.refresh() } }
         configureContent()
         panel.center()
         shortcutHint = launcherShortcut.start()
@@ -239,6 +243,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         snippetEditor?.removeFromSuperview()
         snippetEditor = nil
         fileSearch.cancel()
+        browsingSchedule = false
+        schedule.clear()
         browsingFiles = false
         browsingSnippets = false
         browsingEmoji = false
@@ -252,6 +258,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     private func dismiss() {
+        browsingSchedule = false
+        schedule.clear()
         closeActions()
         fileSearch.cancel()
         panel.orderOut(nil)
@@ -263,6 +271,32 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private func refresh() {
         closeActions()
         let query = field.stringValue
+        if browsingSchedule {
+            clipboardTypes.isHidden = true
+            section.stringValue = Schedule.title
+            let status: String
+            switch schedule.access {
+            case .off, .request:
+                matches = schedule.fetching ? [] : [.calendarEnable]
+                status = schedule.fetching ? "Waiting for calendar permission…" : "Enable access to see your upcoming events."
+            case .denied, .writeOnly:
+                matches = [.calendarSettings]
+                status = schedule.access == .denied ? "Calendar access is denied." : "Full access is needed to read your schedule."
+            case .restricted, .unknown:
+                matches = []
+                status = "Calendar access is restricted or unavailable."
+            case .available:
+                matches = schedule.matches(query).map(SearchResult.calendarEvent)
+                status = schedule.fetching ? "Loading events…" : matches.isEmpty ? (query.isEmpty ? "No events in the next seven days" : "No matching events") : "Next seven days"
+            }
+            table.reloadData()
+            if !matches.isEmpty { select(0) }
+            footer.stringValue = schedule.notice ?? status
+            actions.isEnabled = !schedule.fetching
+            openButton.isEnabled = !matches.isEmpty
+            updatePrimaryAction()
+            return
+        }
         if browsingFiles {
             matches = []
             table.reloadData()
@@ -309,6 +343,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 query.isEmpty || ($0.rawValue + " " + WindowCommand.category).localizedCaseInsensitiveContains(query)
             }.map(SearchResult.windowCommand)
             if query.isEmpty { matches.append(contentsOf: windows) } else { matches.insert(contentsOf: windows, at: 0) }
+            if query.isEmpty { matches.append(.scheduleCommand) }
+            else if (Schedule.title + " Calendar").localizedCaseInsensitiveContains(query) { matches.insert(.scheduleCommand, at: 0) }
             if query.isEmpty { matches.append(.fileCommand) }
             else if QueryAction.files.rawValue.localizedCaseInsensitiveContains(query) { matches.insert(.fileCommand, at: 0) }
             if query.isEmpty { matches.append(.emojiCommand) }
@@ -403,6 +439,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         switch selectedResult {
         case .calculation: openButton.title = CalculatorAnswer.copyTitle + "  ↵"
         case .windowCommand: openButton.title = "Run Command  ↵"
+        case .calendarEvent: openButton.title = "Open Event  ↵"
+        case .calendarEnable: openButton.title = "Enable Access  ↵"
+        case .calendarSettings: openButton.title = "Open Settings  ↵"
+        case .scheduleCommand: openButton.title = "Open Command  ↵"
         case .fileCommand: openButton.title = "Open Command  ↵"
         case let .file(file):
             openButton.title = "Open  ↵"
@@ -471,6 +511,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             toggleFavorite()
             return true
         }
+        if browsingSchedule, [kVK_Return, kVK_ANSI_KeypadEnter].contains(key), NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
+            joinSelectedEvent()
+            return true
+        }
         if browsingHistory, key == kVK_ANSI_P, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
             clipboardTypes.performClick(nil)
             return true
@@ -491,7 +535,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         switch key {
         case kVK_Escape:
-            if browsingHistory || browsingEmoji || browsingSnippets || browsingFiles { show() } else { dismiss() }
+            if browsingHistory || browsingEmoji || browsingSnippets || browsingFiles || browsingSchedule { show() } else { dismiss() }
         case kVK_Return, kVK_ANSI_KeypadEnter: openSelection()
         case kVK_UpArrow: select(table.selectedRow - 1)
         case kVK_DownArrow: select(table.selectedRow + 1)
@@ -519,6 +563,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case let .quicklink(link): return .quicklink(link.name, link.target, link.application)
         case let .snippet(item): return .snippet(item.id)
         case let .windowCommand(command): return .window(command.rawValue)
+        case .scheduleCommand: return .mySchedule
         case .fileCommand: return .searchFiles
         case .emojiCommand: return .emojiPicker
         case .clipboardCommand: return .clipboardHistory
@@ -552,7 +597,20 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         guard let container = panel.contentView else { return }
         let menu = NSMenu()
         let choices: [(String, Selector)]
-        if browsingFiles {
+        if browsingSchedule {
+            var items: [(String, Selector)] = []
+            if case let .calendarEvent(event) = selectedResult {
+                items.append(("Open Event in Calendar", #selector(openSelection)))
+                if event.meeting != nil { items.append(("Join Meeting", #selector(joinSelectedEvent))) }
+            } else if case .calendarEnable = selectedResult {
+                items.append((Schedule.enableTitle, #selector(openSelection)))
+            } else if case .calendarSettings = selectedResult {
+                items.append((Schedule.settingsTitle, #selector(openSelection)))
+            }
+            items.append(("Refresh Schedule", #selector(refreshSchedule)))
+            if schedule.enabled { items.append(("Disable Calendar Access", #selector(disableSchedule))) }
+            choices = items
+        } else if browsingFiles {
             choices = [("Open", #selector(openSelection)), (FileViewer.revealTitle(), #selector(revealFile))]
         } else if browsingSnippets || selectedSnippet != nil {
             var items: [(String, Selector)] = []
@@ -608,6 +666,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             item.keyEquivalentModifierMask = [.command, .shift]
             item.target = self
         }
+        if browsingSchedule { menu.items.first { $0.action == #selector(joinSelectedEvent) }?.keyEquivalent = "\r" }
         if browsingHistory {
             let keys: [Selector: String] = [#selector(copyEntry): "\r", #selector(renameEntry): "e", #selector(pinEntry): ".", #selector(deleteEntry): "x"]
             for item in menu.items { if let action = item.action, let key = keys[action] { item.keyEquivalent = key } }
@@ -701,7 +760,36 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         panel.makeFirstResponder(field)
     }
 
+    @objc private func refreshSchedule() { schedule.reload() }
+    @objc private func disableSchedule() { schedule.disable() }
+
+    @objc private func joinSelectedEvent() {
+        guard schedule.access == .available, case let .calendarEvent(event) = selectedResult,
+              let url = ScheduleEvent.conference(event.meeting) else { return }
+        if NSWorkspace.shared.open(url) { dismiss() } else { footer.stringValue = "Could not open this meeting link." }
+    }
+
     @objc private func openSelection() {
+        if case .scheduleCommand = selectedResult {
+            browsingSchedule = true
+            field.placeholderString = "Filter events by title…"
+            field.stringValue = ""
+            schedule.reload()
+            panel.makeFirstResponder(field)
+            return
+        }
+        if case .calendarEnable = selectedResult { schedule.enable(); return }
+        if case .calendarSettings = selectedResult {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"), NSWorkspace.shared.open(url) { dismiss() }
+            else { footer.stringValue = "Open Privacy & Security → Calendars in System Settings." }
+            return
+        }
+        if case let .calendarEvent(event) = selectedResult {
+            guard schedule.access == .available else { schedule.reload(); return }
+            if let url = event.calendarURL, NSWorkspace.shared.open(url) { dismiss() }
+            else { footer.stringValue = "Could not open the event in Calendar." }
+            return
+        }
         if case let .windowCommand(command) = selectedResult {
             if let error = windowManager.apply(command, to: pasteTarget) { footer.stringValue = error; footer.toolTip = error }
             else { dismiss() }
@@ -908,6 +996,18 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             title = command.rawValue
             type = WindowCommand.category
             icon = NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil)
+        case .scheduleCommand, .calendarEnable, .calendarSettings:
+            switch matches[row] {
+            case .calendarEnable: title = Schedule.enableTitle
+            case .calendarSettings: title = Schedule.settingsTitle
+            default: title = Schedule.title
+            }
+            type = "Calendar"
+            icon = NSImage(systemSymbolName: "calendar", accessibilityDescription: nil)
+        case let .calendarEvent(event):
+            title = event.title
+            type = event.time
+            icon = NSImage(systemSymbolName: event.meeting == nil ? "calendar" : "video", accessibilityDescription: nil)
         case .fileCommand:
             title = QueryAction.files.rawValue
             type = "Command"
