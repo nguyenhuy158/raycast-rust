@@ -2,6 +2,9 @@ import AppKit
 
 struct Quicklink: Codable {
     static let placeholder = "{query}"
+    static let searchTitle = "Search Quicklinks"
+    static let copyNameTitle = "Copy Name"
+    static let copyLinkTitle = "Copy Link"
     static let createTitle = "Create Quicklink"
     static let defaultsKey = "savedQuicklinks"
     let name: String
@@ -9,6 +12,11 @@ struct Quicklink: Codable {
     let application: URL?
     var iconName: String? = nil
     var openWith: String? = nil
+
+    static func matching(_ query: String, in links: [Self]) -> [Self] {
+        let name = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? links : links.filter { $0.name.localizedCaseInsensitiveContains(name) }
+    }
 
     func destination(query: String) -> URL? {
         guard let template = QuicklinkTemplate(target) else { return nil }

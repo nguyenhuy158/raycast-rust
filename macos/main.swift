@@ -47,7 +47,7 @@ private enum SearchResult {
     case snippet(Snippet)
     case sequence(SequenceCommand)
     case clipboardCommand
-    case createQuicklink, quicklinkTransfer(QuicklinkTransfer)
+    case searchQuicklinks, createQuicklink, quicklinkTransfer(QuicklinkTransfer)
     case quicklink(Quicklink)
     case emoji(EmojiMatch)
     case emojiCommand
@@ -110,6 +110,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private var reminderTimer: Timer?
     private var browsingSchedule = false
     private var browsingFiles = false
+    private var browsingQuicklinks = false
     private var browsingSnippets = false
     private var emojiSearchWidth: NSLayoutConstraint?
     private let emojiGrid = EmojiGrid()
@@ -331,6 +332,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if !calendarMenu.showing { schedule.clear() }
         clearNoteSearch()
         browsingFiles = false
+        browsingQuicklinks = false
         browsingSnippets = false
         browsingEmoji = false
         browsingHistory = false
@@ -352,7 +354,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private var canUpdateRootReminder: Bool {
         panel.isVisible && panel.attachedSheet == nil && actionPanel == nil && snippetEditor == nil
-            && field.stringValue.isEmpty && !browsingSchedule && !browsingFiles && !browsingSnippets
+            && field.stringValue.isEmpty && !browsingSchedule && !browsingFiles && !browsingQuicklinks && !browsingSnippets
             && !browsingEmoji && !browsingHistory && noteSearchID == nil
     }
 
@@ -443,9 +445,13 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         var rootSection = "Results"
         var calculatorStatus: String?
+        var quicklinkError: String?
         clipboardTypes.isHidden = !browsingHistory
         if noteSearchID != nil {
             matches = noteDocuments.filter { $0.matches(query) }.map(SearchResult.noteDocument)
+        } else if browsingQuicklinks {
+            do { matches = try Quicklink.matching(query, in: builtInLinks + savedLinks).map(SearchResult.quicklink) }
+            catch { matches = []; quicklinkError = "Could not read saved Quicklinks" }
         } else if browsingSnippets {
             matches = snippetLibrary.items.filter { $0.matches(query) }.map(SearchResult.snippet)
         } else if browsingEmoji {
@@ -456,12 +462,14 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         } else {
             matches = catalog.search(query: query).map(SearchResult.application)
             let links = builtInLinks + ((try? savedLinks) ?? [])
-            let found = links.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }.map(SearchResult.quicklink)
+            let found = Quicklink.matching(query, in: links).map(SearchResult.quicklink)
             if query.isEmpty {
                 matches.append(contentsOf: found)
+                matches.append(.searchQuicklinks)
                 matches.append(.createQuicklink)
             } else {
                 matches.insert(contentsOf: found, at: 0)
+                if Quicklink.searchTitle.localizedCaseInsensitiveContains(query) { matches.insert(.searchQuicklinks, at: 0) }
                 if Quicklink.createTitle.localizedCaseInsensitiveContains(query) { matches.insert(.createQuicklink, at: 0) }
             }
             let transfers = QuicklinkTransfer.allCases.filter {
@@ -581,7 +589,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             section.stringValue = FloatingNote.searchTitle
             footer.stringValue = noteSearchStatus ?? (matches.isEmpty ? "No matching notes" : "Return to open note")
         }
-        actions.isEnabled = browsingSnippets || browsingHistory || !matches.isEmpty
+        if browsingQuicklinks {
+            section.stringValue = Quicklink.searchTitle
+            footer.stringValue = quicklinkError ?? (matches.isEmpty ? "No matching Quicklinks" : "Return to open · Esc to return")
+        }
+        actions.isEnabled = browsingQuicklinks || browsingSnippets || browsingHistory || !matches.isEmpty
         openButton.isEnabled = !matches.isEmpty || (browsingHistory && !history.active)
         updatePrimaryAction()
     }
@@ -629,7 +641,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             footer.stringValue = (emojiGrid.pinned(item) ? "Pinned · " : "") + item.name
         case .application: openButton.title = "Open Application  ↵"
         case .quicklink: openButton.title = "Open Quicklink  ↵"
-        case .quickAICommand, .emojiCommand, .createQuicklink, .quicklinkTransfer, .notesCommand, .createNote, .createDailyNote, .searchNotes, .focusCommand, .settingsCommand, .sequence, .clipboardCommand: openButton.title = "Open Command  ↵"
+        case .quickAICommand, .emojiCommand, .searchQuicklinks, .createQuicklink, .quicklinkTransfer, .notesCommand, .createNote, .createDailyNote, .searchNotes, .focusCommand, .settingsCommand, .sequence, .clipboardCommand: openButton.title = "Open Command  ↵"
         case .clip: openButton.title = "Paste Entry  ↵"
         case nil: openButton.title = browsingHistory && !history.active ? "Start Recording" : "Open"
         }
@@ -693,7 +705,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
         }
         if key == kVK_Tab, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty == true,
-           !browsingSchedule, !browsingFiles, !browsingSnippets, !browsingEmoji, !browsingHistory, noteSearchID == nil {
+           !browsingSchedule, !browsingFiles, !browsingQuicklinks, !browsingSnippets, !browsingEmoji, !browsingHistory, noteSearchID == nil {
             panel.orderOut(nil)
             quickAI.open(field.stringValue)
             return true
@@ -751,7 +763,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         switch key {
         case kVK_Escape:
-            if browsingHistory || browsingEmoji || browsingSnippets || browsingFiles || browsingSchedule || noteSearchID != nil { show() } else { dismiss() }
+            if browsingHistory || browsingEmoji || browsingSnippets || browsingQuicklinks || browsingFiles || browsingSchedule || noteSearchID != nil { show() } else { dismiss() }
         case kVK_Return, kVK_ANSI_KeypadEnter: openSelection()
         case kVK_UpArrow: select(table.selectedRow - 1)
         case kVK_DownArrow: select(table.selectedRow + 1)
@@ -786,6 +798,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .emojiCommand: return .emojiPicker
         case .clipboardCommand: return .clipboardHistory
         case let .quicklinkTransfer(command): return .quicklinkTransfer(command.rawValue)
+        case .searchQuicklinks: return .searchQuicklinks
         case .createQuicklink: return .createQuicklink
         case .importSnippets: return .importSnippets
         case .createSnippet: return .createSnippet
@@ -820,6 +833,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .searchFiles: return .fileCommand
         case .emojiPicker: return .emojiCommand
         case .clipboardHistory: return .clipboardCommand
+        case .searchQuicklinks: return .searchQuicklinks
         case .createQuicklink: return .createQuicklink
         case .createSnippet: return .createSnippet
         case .importSnippets: return .importSnippets
@@ -996,6 +1010,14 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 if canInsert { list.append(("Paste with Skin Tone…", #selector(insertTone))) }
             }
             choices = list
+        } else if browsingQuicklinks {
+            var items: [(String, Selector)] = []
+            if case .quicklink = selectedResult {
+                items = [("Open Quicklink", #selector(openSelection)), (Quicklink.copyNameTitle, #selector(copyQuicklink(_:))),
+                         (Quicklink.copyLinkTitle, #selector(copyQuicklink(_:)))]
+            }
+            items.append((Quicklink.createTitle, #selector(createQuicklink)))
+            choices = items
         } else if case .quicklink = selectedResult {
             choices = [("Open Quicklink", #selector(openSelection))]
         } else if application(at: table.selectedRow) == nil {
@@ -1463,6 +1485,14 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
             return
         }
+        if case .searchQuicklinks = selectedResult {
+            browsingQuicklinks = true
+            field.stringValue = ""
+            field.placeholderString = "Search Quicklinks by name…"
+            refresh()
+            panel.makeFirstResponder(field)
+            return
+        }
         if case .createQuicklink = selectedResult { createQuicklink(); return }
         if case let .quicklink(link) = selectedResult {
             guard let template = QuicklinkTemplate(link.target) else { footer.stringValue = "Unsupported Quicklink"; return }
@@ -1895,7 +1925,14 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         } catch { footer.stringValue = error.localizedDescription }
     }
 
-    private func createQuicklink() {
+    @objc private func copyQuicklink(_ sender: NSMenuItem) {
+        guard case let .quicklink(link) = selectedResult else { return }
+        let value = sender.title == Quicklink.copyNameTitle ? link.name : link.target
+        NSPasteboard.general.clearContents()
+        footer.stringValue = NSPasteboard.general.setString(value, forType: .string) ? "Copied" : "Copy failed"
+    }
+
+    @objc private func createQuicklink() {
         let name = Quicklink.input("Name")
         let target = Quicklink.input("Website URL, search template with {query}, or absolute folder path")
         let opener = Quicklink.input("Optional application name, e.g. Visual Studio Code")
@@ -1993,6 +2030,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             title = command.rawValue
             type = "Command"
             icon = NSImage(systemSymbolName: command == .importLinks ? "square.and.arrow.down" : "square.and.arrow.up", accessibilityDescription: nil)
+        case .searchQuicklinks:
+            title = Quicklink.searchTitle
+            type = "Command"
+            icon = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
         case .createQuicklink:
             title = Quicklink.createTitle
             type = "Command"
@@ -2098,7 +2139,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         switch matches[row] {
         case let .queryAction(action): source = action.source
         case .importSnippets: source = "Snippets"
-        case .quicklinkTransfer: source = QuicklinkTransfer.category
+        case .searchQuicklinks, .quicklinkTransfer: source = QuicklinkTransfer.category
         case .systemCommand: source = SystemCommand.category
         default: source = nil
         }
