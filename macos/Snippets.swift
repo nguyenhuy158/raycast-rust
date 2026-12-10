@@ -3,6 +3,7 @@ import Carbon
 
 struct Snippet: Codable, Equatable {
     static let createTitle = "Create Snippet"
+    static let importTitle = "Import Snippets"
     static let searchTitle = "Search Snippets"
     static let dateExample = #"{date format="yyyyMMdd"}_"#
     static let maxKeywordUnits = 64
@@ -110,6 +111,13 @@ final class SnippetLibrary {
         try persist(updated.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
     }
 
+    func applyImport(_ plan: SnippetImportPlan, to snapshot: [Snippet]) throws {
+        guard snapshot == items else { throw Failure.changed }
+        guard !plan.additions.isEmpty else { return }
+        let added = plan.additions.map { Snippet(id: UUID(), name: $0.name, keyword: $0.keyword ?? "", body: $0.text) }
+        try persist((items + added).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
+    }
+
     func remove(_ id: UUID) throws { try persist(items.filter { $0.id != id }) }
 
     private func persist(_ updated: [Snippet]) throws {
@@ -119,9 +127,10 @@ final class SnippetLibrary {
     }
 
     enum Failure: LocalizedError {
-        case empty, duplicate, invalidKeyword, unreadable
+        case empty, duplicate, invalidKeyword, unreadable, changed
         var errorDescription: String? {
             switch self {
+            case .changed: return "Snippets changed during preview. Open Import Snippets again."
             case .empty: return "Enter a name and snippet text."
             case .duplicate: return "Another snippet already uses that keyword."
             case .invalidKeyword: return "Use a keyword of up to 64 UTF-16 units without spaces."
