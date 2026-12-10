@@ -119,9 +119,13 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private let openButton = NSButton(title: "Open Application  ↵", target: nil, action: nil)
     private var shortcutHint: String?
     private var settings: LauncherSettings?
-    private lazy var launcherShortcut = GlobalShortcut { [weak self] in
-        guard let self, self.settings?.cancelRecording() != true else { return }
-        self.toggle()
+    private lazy var commandKeys = CommandHotkeys { [weak self] in self?.runCommandShortcut($0) }
+    private lazy var launcherShortcut = GlobalShortcut { [weak self] in self?.launcherShortcutPressed() }
+
+    private func launcherShortcutPressed() {
+        if let recording = commandKeys.recording { recording(launcherShortcut.shortcut); return }
+        guard settings?.cancelRecording() != true else { return }
+        toggle()
     }
     private var rows: [UInt64: Application] = [:]
 
@@ -158,6 +162,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         configureContent()
         panel.center()
         shortcutHint = launcherShortcut.start()
+        commandKeys.start()
+        if !commandKeys.unavailable.isEmpty, shortcutHint == nil { shortcutHint = "Some command hotkeys are unavailable. Open Settings to update them." }
         if focusStore.current != nil { focus.show() } else { show() }
     }
 
@@ -263,7 +269,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     @objc private func showSettings() {
         if settings == nil {
-            settings = LauncherSettings(binding: launcherShortcut, history: history, sequence: sequence) { [weak self] in
+            settings = LauncherSettings(binding: launcherShortcut, commandKeys: commandKeys, history: history, sequence: sequence) { [weak self] in
                 self?.shortcutHint = nil
                 self?.refresh()
             }
@@ -276,6 +282,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     func applicationWillTerminate(_ notification: Notification) {
         snippetExpansion.stop()
+        commandKeys.stop()
         launcherShortcut.stop()
     }
 
@@ -769,6 +776,34 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
     }
 
+    @objc private func setCommandShortcut() {
+        guard let id = selectedResult.flatMap(favoriteID), table.selectedRow >= 0,
+              let cell = table.view(atColumn: 0, row: table.selectedRow, makeIfNecessary: true) as? NSTableCellView,
+              let name = cell.textField?.stringValue else { return }
+        commandKeys.record(id: id, name: name, in: panel) { [weak self] in self?.panel.makeFirstResponder(self?.field) }
+    }
+
+    private func runCommandShortcut(_ id: FavoriteID) {
+        if let key = commandKeys.binding(id)?.shortcut, settings?.recordRegistered(key) == true { return }
+        guard let result = resolveCommand(id) else { showSequenceHUD("This command is no longer available."); return }
+        if case let .sequence(command) = result {
+            if let front = NSWorkspace.shared.frontmostApplication, front != .current { pasteTarget = front }
+            switch command {
+            case .reset: resetSequence()
+            case .paste:
+                guard canInsert else { showSequenceHUD("Allow Accessibility to paste in the active application."); return }
+                guard !history.entries.isEmpty || history.active else { showSequenceHUD("Clipboard history is empty"); return }
+                pasteSequentially()
+            }
+            return
+        }
+        show()
+        matches = [result]
+        table.reloadData()
+        select(0)
+        openSelection()
+    }
+
     @objc private func toggleFavorite() {
         guard let id = selectedResult.flatMap(favoriteID) else { return }
         do {
@@ -882,6 +917,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         if let id = selectedResult.flatMap(favoriteID) {
             menu.addItem(withTitle: aliases.values[id] == nil ? "Set Alias…" : "Edit Alias…", action: #selector(editAlias), keyEquivalent: "").target = self
+            let hotkeyTitle = commandKeys.binding(id) == nil ? CommandHotkeys.setTitle : CommandHotkeys.editTitle
+            menu.addItem(withTitle: hotkeyTitle, action: #selector(setCommandShortcut), keyEquivalent: "").target = self
             let title = favorites.ids.contains(id) ? Favorites.removeTitle : Favorites.addTitle
             let item = menu.addItem(withTitle: title, action: #selector(toggleFavorite), keyEquivalent: Favorites.shortcut)
             item.keyEquivalentModifierMask = [.command, .shift]
