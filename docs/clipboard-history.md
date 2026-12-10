@@ -10,7 +10,7 @@ The [Raycast Clipboard History manual](https://manual.raycast.com/clipboard-hist
 | Pin, unpin and delete | A pinned image survived reloading the local archive in the fixture test. Removing it persisted. |
 | Recording controls | Start and pause are available in Actions. Recognition of concealed and transient pasteboard markers is implemented. Per-app exclusions remain pending. |
 | Entry management | Command–E edits the display name. Pinned names persist and the original content stays searchable. Command–P opens the type filter for text, images, files, links, emails and hex colors. Content editing and bulk deletion by time remain pending. |
-| Formats | Grouped pasteboard items are stored together. Format selection, plain-text preference and TIFF-to-PNG conversion remain pending. |
+| Formats | Grouped items retain item order and captured text, link, file, PNG, TIFF, RTF and HTML representations. Actions offers plain text, PNG, RTF and HTML when every item can supply that format. TIFF conversion preserves image dimensions within the decoded-pixel limit. A named pasteboard fixture verified pin reload, format isolation and conversion failure preserving prior contents. The default plain-text preference and extra source formats remain pending. |
 | Image and link tools | OCR search, fast/accurate recognition, QR extraction and link previews remain pending. |
 | Other actions | System sharing, snippet creation and AI Chat handoff remain pending. |
 | Preferences | Configurable retention, aliases, direct hotkeys, primary action, move-to-top and Universal Clipboard preferences remain pending. |

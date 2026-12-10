@@ -55,3 +55,48 @@ precondition(loaded.entries[0].displayName == firstImage.label)
 try loaded.remove(firstImage.id)
 precondition(ClipboardHistory(board: board, archive: archive).entries.isEmpty)
 print("Clipboard round trips, persistent pins, deletion and concealed-item exclusion passed")
+
+let styled = NSPasteboardItem()
+let rich = NSAttributedString(string: "Grouped sample")
+let rtf = try rich.data(from: NSRange(location: 0, length: rich.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
+styled.setData(rtf, forType: .rtf)
+styled.setData(Data("<b>Grouped sample</b>".utf8), forType: .html)
+let html = NSPasteboardItem()
+html.setData(Data("<html><head><title>Skip</title></head><body>Second &amp; last</body></html>".utf8), forType: .html)
+board.clearContents()
+precondition(board.writeObjects([styled, html]))
+history.capture()
+let grouped = history.entries.first { $0.items.count == 2 }!
+precondition(grouped.pasteFormats == [.plainText, .html])
+try history.togglePin(grouped.id)
+let reloadedGroup = ClipboardHistory(board: board, archive: archive).entries.first { $0.id == grouped.id }!
+precondition(history.restore(reloadedGroup))
+let restoredGroup = ClipboardEntry(board: board)!
+precondition(restoredGroup.items == grouped.items)
+precondition(history.restore(reloadedGroup, format: .html))
+precondition(board.pasteboardItems?.allSatisfy { $0.types == [.html] } == true)
+precondition(history.restore(reloadedGroup, format: .plainText))
+precondition(board.pasteboardItems?.map { $0.string(forType: .string) } == ["Grouped sample", "Second & last"])
+precondition(board.pasteboardItems?.allSatisfy { $0.types == [.string] } == true)
+let rtfItem = NSPasteboardItem()
+rtfItem.setData(rtf, forType: .rtf)
+copy(rtfItem)
+let styledEntry = history.entries.first { $0.items.count == 1 && $0.pasteFormats.contains(.rtf) }!
+precondition(history.restore(styledEntry, format: .rtf) && board.data(forType: .rtf) == rtf)
+let pixel = NSPasteboardItem()
+pixel.setData(representation.tiffRepresentation!, forType: .tiff)
+copy(pixel)
+let tiffEntry = history.entries.first { $0.items.first?[NSPasteboard.PasteboardType.tiff.rawValue] != nil }!
+precondition(tiffEntry.pasteFormats == [.png])
+precondition(history.restore(tiffEntry, format: .png))
+let pixels = NSBitmapImageRep(data: board.data(forType: .png)!)!
+precondition(pixels.pixelsWide == 1 && pixels.pixelsHigh == 1 && board.pasteboardItems?.first?.types == [.png])
+let corrupt = NSPasteboardItem()
+corrupt.setData(Data("Not an image".utf8), forType: .tiff)
+copy(corrupt)
+let corruptEntry = ClipboardEntry(board: board)!
+precondition(history.restore(reloadedGroup))
+let unchanged = board.changeCount
+precondition(!history.restore(corruptEntry, format: .png))
+precondition(board.changeCount == unchanged && ClipboardEntry(board: board)?.items == grouped.items)
+print("Grouped pin reload, original rich formats, plain text, HTML, RTF and TIFF-to-PNG passed")
