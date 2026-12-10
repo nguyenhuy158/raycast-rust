@@ -2,6 +2,7 @@ mod calculator;
 mod catalog;
 mod file_search;
 mod focus;
+mod meeting;
 mod snippets;
 mod windows;
 
