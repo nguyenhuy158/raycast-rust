@@ -94,6 +94,7 @@ final class RaycastV1Clipboard {
     private static let detailRole = kAXTextAreaRole as String
     private static let information = "Information"
     private static let characterLabel = "Characters"
+    private static let contentTypeLabel = "Content type"
     private static let textType = "Text"
     private static let pinnedLabel = "Pinned"
     private static let majorVersion = "1."
@@ -102,12 +103,14 @@ final class RaycastV1Clipboard {
     private let root: AXUIElement
 
     init() throws {
-        guard AXIsProcessTrusted() else { throw Failure.permission }
+        let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        guard AXIsProcessTrustedWithOptions(prompt) else { throw Failure.permission }
         guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: Self.appID).first,
               let url = app.bundleURL, let bundle = Bundle(url: url),
               (bundle.object(forInfoDictionaryKey: Self.versionKey) as? String)?.hasPrefix(Self.majorVersion) == true else { throw Failure.unavailable }
         self.app = app
         root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, Float(Self.openTimeout))
     }
 
     private func attribute(_ e: AXUIElement, _ key: String) -> CFTypeRef? {
@@ -231,12 +234,13 @@ final class RaycastV1Clipboard {
                 guard select(row, in: list) else { preview.unverified += 1; continue }
                 Thread.sleep(forTimeInterval: Self.settleInterval)
                 let details = children(info, Key.rows).map(labels)
-                let isText = details.contains { $0.contains(Self.textType) }
+                let isText = details.contains { $0 == [Self.contentTypeLabel, Self.textType] }
                 let count = details.first(where: { $0.first == Self.characterLabel }).flatMap { $0.dropFirst().first }.flatMap { Int($0.filter(\.isNumber)) }
                 let area = isText ? elements(window, with: Self.detailRole).first : nil
                 let value = area.flatMap { attribute($0, Key.value) as? String }
                 let length = area.flatMap { attribute($0, Key.characters) as? Int }
                 guard children(list, Key.selected).first.map({ CFEqual($0, row) }) == true else { throw Failure.changed }
+                if let value, value.utf8.count > Self.byteLimit - bytes { preview.limited = true; return preview }
                 let prior = preview.items.count
                 preview.inspect(label: names[0], pinned: pinned, isText: isText, characterCount: count, detail: value, accessibleLength: length)
                 if preview.items.count > prior { bytes += preview.items[prior].text.utf8.count }
