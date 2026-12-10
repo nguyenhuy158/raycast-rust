@@ -282,7 +282,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             matches = searchEmoji(query: query).map(SearchResult.emoji)
         } else if browsingHistory {
             let kind = clipboardTypes.titleOfSelectedItem.flatMap(ClipboardKind.init(rawValue:))
-            matches = history.entries.filter { $0.matches(query, kind: kind) }.map(SearchResult.clip)
+            matches = history.results(matching: query, kind: kind).map(SearchResult.clip)
         } else {
             matches = catalog.search(query: query).map(SearchResult.application)
             let links = builtInLinks + ((try? savedLinks) ?? [])

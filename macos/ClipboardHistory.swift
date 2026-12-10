@@ -133,8 +133,8 @@ struct ClipboardEntry: Codable, Equatable {
         return .text
     }
 
-    func matches(_ query: String, kind filter: ClipboardKind?) -> Bool {
-        (filter == nil || kind == filter) && (query.isEmpty || displayName.localizedCaseInsensitiveContains(query) || label.localizedCaseInsensitiveContains(query))
+    func matches(_ query: String, kind filter: ClipboardKind?, recognizedText: String = "") -> Bool {
+        (filter == nil || kind == filter) && (query.isEmpty || displayName.localizedCaseInsensitiveContains(query) || label.localizedCaseInsensitiveContains(query) || recognizedText.localizedCaseInsensitiveContains(query))
     }
 
 
@@ -209,7 +209,13 @@ final class ClipboardHistory {
     private var observed: Int
     private var timer: Timer?
     private var recognizing = false
-    private(set) var entries: [ClipboardEntry]
+    private static let indexedCharacterLimit = 32 * 1024
+    private var indexedText = [UUID: String]()
+    private var pendingImages = [ClipboardEntry]()
+    private var indexingID: UUID?
+    private(set) var entries: [ClipboardEntry] {
+        didSet { updateImageIndex() }
+    }
     var changed: (() -> Void)?
     var active: Bool { timer != nil }
 
@@ -218,6 +224,46 @@ final class ClipboardHistory {
         self.archive = archive
         observed = board.changeCount
         entries = (try? PropertyListDecoder().decode([ClipboardEntry].self, from: Data(contentsOf: archive))) ?? []
+        updateImageIndex()
+    }
+
+    func results(matching query: String, kind: ClipboardKind?) -> [ClipboardEntry] {
+        entries.filter { $0.matches(query, kind: kind, recognizedText: indexedText[$0.id] ?? "") }
+    }
+
+    private func updateImageIndex() {
+        let liveIDs = Set(entries.map(\.id))
+        indexedText = indexedText.filter { liveIDs.contains($0.key) }
+        pendingImages = entries.reversed().filter {
+            $0.id != indexingID && indexedText[$0.id] == nil && !$0.images.isEmpty
+        }
+        indexNextImage()
+    }
+
+    private func indexNextImage() {
+        guard indexingID == nil, let entry = pendingImages.popLast() else { return }
+        let id = entry.id
+        let images = entry.images
+        indexingID = id
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var text = ""
+            for image in images {
+                guard text.count < Self.indexedCharacterLimit else { break }
+                guard let recognized = try? ClipboardImageText.text.extract(from: [image]), !recognized.isEmpty else { continue }
+                if !text.isEmpty { text.append(" ") }
+                text += recognized.prefix(Self.indexedCharacterLimit - text.count)
+            }
+            let recognized = text
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.indexingID = nil
+                if self.entries.contains(where: { $0.id == id }) {
+                    self.indexedText[id] = recognized
+                    if !recognized.isEmpty { self.changed?() }
+                }
+                self.indexNextImage()
+            }
+        }
     }
 
     func start() {

@@ -66,3 +66,35 @@ precondition(run(.qr, textEntry) == ClipboardImageText.qr.emptyMessage && board.
 precondition(run(.text, textEntry, concurrentChange: true).contains("Clipboard changed"))
 precondition(board.string(forType: .string) == "Newer copy")
 print("Local OCR and QR, grouped images, empty results and concurrent copy checks passed")
+
+func waitForOCR(_ source: ClipboardHistory) -> ClipboardEntry {
+    let deadline = Date().addingTimeInterval(40)
+    while Date() < deadline {
+        if let match = source.results(matching: "synthetic sample", kind: .image).first { return match }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    }
+    fatalError("Recognized phrase did not become searchable")
+}
+
+let isolatedArchive = archive.appendingPathComponent("pins.plist")
+let indexed = ClipboardHistory(board: board, archive: isolatedArchive)
+let concealed = imageItem(context.makeImage()!)
+concealed.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+board.clearContents()
+precondition(board.writeObjects([concealed]))
+indexed.capture()
+precondition(indexed.entries.isEmpty)
+board.clearContents()
+precondition(board.writeObjects([imageItem(context.makeImage()!)]))
+indexed.capture()
+let indexedVersion = board.changeCount
+let searchable = waitForOCR(indexed)
+precondition(searchable.label == "Image" && indexed.results(matching: phrase, kind: .text).isEmpty)
+precondition(board.changeCount == indexedVersion)
+try indexed.togglePin(searchable.id)
+let reloaded = ClipboardHistory(board: board, archive: isolatedArchive)
+precondition(waitForOCR(reloaded).id == searchable.id)
+try reloaded.remove(searchable.id)
+precondition(reloaded.results(matching: phrase, kind: nil).isEmpty)
+try FileManager.default.removeItem(at: archive)
+print("Automatic image OCR search, filters, exclusions, pin reload and deletion passed")
