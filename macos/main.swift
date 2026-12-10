@@ -53,7 +53,7 @@ private enum SearchResult {
     case emojiCommand
     case focusCommand, quickAICommand
     case settingsCommand
-    case createNote, searchNotes, noteDocument(NoteDocument)
+    case createNote, createDailyNote, searchNotes, noteDocument(NoteDocument)
     case notesCommand
     case clip(ClipboardEntry)
 }
@@ -469,7 +469,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             else if focusTitle.localizedCaseInsensitiveContains(query) { matches.insert(.focusCommand, at: 0) }
             if query.isEmpty { matches.append(.quickAICommand) }
             else if QuickAI.title.localizedCaseInsensitiveContains(query) { matches.insert(.quickAICommand, at: 0) }
-            let noteCommands: [(String, SearchResult)] = [(FloatingNote.title, .notesCommand), (FloatingNote.createTitle, .createNote), (FloatingNote.searchTitle, .searchNotes)]
+            let noteCommands: [(String, SearchResult)] = [(FloatingNote.title, .notesCommand), (FloatingNote.createTitle, .createNote), (FloatingNote.dailyTitle, .createDailyNote), (FloatingNote.searchTitle, .searchNotes)]
             let matchingNotes = noteCommands.filter { query.isEmpty || $0.0.localizedCaseInsensitiveContains(query) }.map { $0.1 }
             if query.isEmpty { matches.append(contentsOf: matchingNotes) } else { matches.insert(contentsOf: matchingNotes, at: 0) }
             for command in SequenceCommand.allCases where query.isEmpty || command.rawValue.localizedCaseInsensitiveContains(query) {
@@ -594,7 +594,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             footer.stringValue = (emojiGrid.pinned(item) ? "Pinned · " : "") + item.name
         case .application: openButton.title = "Open Application  ↵"
         case .quicklink: openButton.title = "Open Quicklink  ↵"
-        case .quickAICommand, .emojiCommand, .createQuicklink, .quicklinkTransfer, .notesCommand, .createNote, .searchNotes, .focusCommand, .settingsCommand, .sequence, .clipboardCommand: openButton.title = "Open Command  ↵"
+        case .quickAICommand, .emojiCommand, .createQuicklink, .quicklinkTransfer, .notesCommand, .createNote, .createDailyNote, .searchNotes, .focusCommand, .settingsCommand, .sequence, .clipboardCommand: openButton.title = "Open Command  ↵"
         case .clip: openButton.title = "Paste Entry  ↵"
         case nil: openButton.title = browsingHistory && !history.active ? "Start Recording" : "Open"
         }
@@ -758,6 +758,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .focusCommand: return .focus
         case .settingsCommand: return .settings
         case .quickAICommand: return .quickAI
+        case .createDailyNote: return .createDailyNote
         case .createNote: return .createNote
         case .searchNotes: return .searchNotes
         case let .sequence(command): return .sequence(command.rawValue)
@@ -790,6 +791,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .searchSnippets: return .searchSnippets("")
         case .focus: return .focusCommand
         case .notes: return .notesCommand
+        case .createDailyNote: return .createDailyNote
         case .createNote: return .createNote
         case .searchNotes: return .searchNotes
         }
@@ -1448,6 +1450,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if case .settingsCommand = selectedResult { showSettings(); return }
         if case .quickAICommand = selectedResult { panel.orderOut(nil); quickAI.open(""); return }
         if case .focusCommand = selectedResult { panel.orderOut(nil); focus.show(); return }
+        if case .createDailyNote = selectedResult { panel.orderOut(nil); note.daily(); return }
         if case .createNote = selectedResult { panel.orderOut(nil); note.create(); return }
         if case .searchNotes = selectedResult { searchNotes(); return }
         if case let .noteDocument(document) = selectedResult {
@@ -1986,6 +1989,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             title = document.title
             type = document.pinnedAt == nil ? "Note" : "Pinned Note"
             icon = NSImage(systemSymbolName: document.pinnedAt == nil ? "doc.text" : "pin.fill", accessibilityDescription: nil)
+        case .createDailyNote:
+            title = FloatingNote.dailyTitle
+            type = "Command"
+            icon = NSImage(systemSymbolName: "calendar", accessibilityDescription: nil)
         case .createNote, .searchNotes:
             if case .createNote = matches[row] { title = FloatingNote.createTitle } else { title = FloatingNote.searchTitle }
             type = "Command"
