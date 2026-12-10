@@ -36,10 +36,10 @@ private enum SearchResult {
 
 private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
     private let builtInLinks = searchLinks().map { Quicklink(name: $0.name, target: $0.template, application: nil) }
+    private var quicklinkCache = QuicklinkCache()
     private var savedLinks: [Quicklink] {
         get throws {
-            guard let data = UserDefaults.standard.data(forKey: Quicklink.defaultsKey) else { return [] }
-            return try PropertyListDecoder().decode([Quicklink].self, from: data)
+            try quicklinkCache.load(UserDefaults.standard.data(forKey: Quicklink.defaultsKey))
         }
     }
     private let currency = CurrencyCalculator()
