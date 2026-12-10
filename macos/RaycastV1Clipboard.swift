@@ -197,11 +197,14 @@ final class RaycastV1Clipboard {
         let originalRows = children(list, Key.rows)
         guard let originalIndex = originalRows.firstIndex(where: { CFEqual($0, original) }) else { throw Failure.unsupported }
         let originalLabel = labels(originalRows[originalIndex])
+        guard !originalLabel.isEmpty else { throw Failure.unsupported }
         let result = Result { try collect(window, list: list, info: info, previous: previous) }
         if children(root, Key.windows).contains(where: { CFEqual($0, window) }) {
             let after = children(list, Key.rows)
-            guard let row = after.first(where: { CFEqual($0, original) }) ?? (after.indices.contains(originalIndex) && labels(after[originalIndex]) == originalLabel ? after[originalIndex] : nil),
-                  select(row, in: list) else { throw Failure.restore }
+            guard after.indices.contains(originalIndex), select(after[originalIndex], in: list) else { throw Failure.restore }
+            let verified = children(list, Key.rows)
+            guard verified.indices.contains(originalIndex), labels(verified[originalIndex]) == originalLabel,
+                  children(list, Key.selected).first.map({ CFEqual($0, verified[originalIndex]) }) == true else { throw Failure.restore }
         } else { throw Failure.changed }
         return try result.get()
     }
