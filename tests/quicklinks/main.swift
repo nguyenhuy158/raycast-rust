@@ -25,3 +25,11 @@ do {
 let removed = try cache.load(nil)
 let restored = try cache.load(data)
 precondition(removed.isEmpty && restored.count == 1)
+
+let templated = Quicklink(name: "Fixture tickets", target: "https://example.org/{query}", application: nil)
+let library = [first, templated]
+precondition(Quicklink.matching("", in: library).map(\.name) == library.map(\.name))
+precondition(Quicklink.matching("  TICKETS ", in: library).map(\.target) == [templated.target])
+precondition(Quicklink.matching("example.org", in: library).isEmpty)
+precondition(Quicklink.matching("unknown", in: library).isEmpty)
+print("Quicklink name filtering preserves destinations and order")
