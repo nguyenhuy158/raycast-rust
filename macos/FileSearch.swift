@@ -1,5 +1,21 @@
 import AppKit
 
+enum FileViewer {
+    static let preferenceKey = "NSFileViewer"
+    private static let fallbackName = "Finder"
+    private static let revealPrefix = "Show in "
+    private static let displayNameKey = "CFBundleDisplayName"
+
+    static func revealTitle(identifier: String? = UserDefaults.standard.string(forKey: preferenceKey)) -> String {
+        guard let identifier, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier),
+              let bundle = Bundle(url: url) else { return revealPrefix + fallbackName }
+        let name = (bundle.object(forInfoDictionaryKey: displayNameKey) as? String)
+            ?? (bundle.object(forInfoDictionaryKey: kCFBundleNameKey as String) as? String)
+            ?? url.deletingPathExtension().lastPathComponent
+        return revealPrefix + name
+    }
+}
+
 struct FoundFile {
     let url: URL
     let kind: String
