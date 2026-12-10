@@ -9,4 +9,4 @@ Download the Apple Silicon build from [Releases](https://github.com/nguyenhuy158
 open "target/Raycast Rust.app"
 ```
 
-[MVP checklist and performance measurements](docs/mvp.md)
+[MVP checklist and performance measurements](docs/mvp.md) · [Raycast feature checklist](docs/raycast-features.md)

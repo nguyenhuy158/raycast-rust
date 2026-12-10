@@ -2,12 +2,12 @@ import AppKit
 import Carbon
 
 private enum Layout {
-    static let size = NSSize(width: 540, height: 352)
+    static let size = NSSize(width: 750, height: 474)
     static let inset: CGFloat = 16
-    static let row: CGFloat = 36
-    static let searchHeight: CGFloat = 46
-    static let footerHeight: CGFloat = 30
-    static let icon = NSSize(width: 22, height: 22)
+    static let row: CGFloat = 40
+    static let searchHeight: CGFloat = 56
+    static let footerHeight: CGFloat = 40
+    static let icon = NSSize(width: 20, height: 20)
     static let cellID = NSUserInterfaceItemIdentifier("application")
 }
 
@@ -20,15 +20,17 @@ private class LauncherPanel: NSPanel {
     }
 }
 
-private final class Launcher: NSObject, NSApplicationDelegate, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
+private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
     private let catalog = Catalog()
     private var matches: [UInt64] = []
     private let panel = LauncherPanel(contentRect: NSRect(origin: .zero, size: Layout.size),
         styleMask: [.titled, .fullSizeContentView, .closable], backing: .buffered, defer: false)
-    private let field = NSSearchField()
+    private let field = NSTextField()
     private let table = NSTableView()
     private let footer = NSTextField(labelWithString: "")
-    private let hint = "⌃⌥Space  Toggle     ↑ ↓  Select     ↵  Open     esc  Dismiss"
+    private let section = NSTextField(labelWithString: "Results")
+    private let actions = NSButton(title: "Actions  ⌘ K", target: nil, action: nil)
+    private let openButton = NSButton(title: "Open Application  ↵", target: nil, action: nil)
     private var shortcutHint: String?
     private var hotKey: EventHotKeyRef?
     private var handler: EventHandlerRef?
@@ -62,8 +64,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSSearchFieldDele
     private func configureContent() {
         guard let content = panel.contentView else { return }
         field.placeholderString = "Search applications…"
-        field.font = .systemFont(ofSize: NSFont.systemFontSize(for: .large))
-        field.controlSize = .large
+        field.font = .systemFont(ofSize: 17)
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.usesSingleLineMode = true
         field.focusRingType = .none
         field.delegate = self
         field.setAccessibilityLabel("Search applications")
@@ -74,6 +78,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSSearchFieldDele
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         table.rowHeight = Layout.row
         table.style = .inset
+        table.backgroundColor = .clear
+        table.intercellSpacing = .zero
         table.delegate = self
         table.dataSource = self
         table.target = self
@@ -83,22 +89,46 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSSearchFieldDele
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = table
+        scroll.drawsBackground = false
+        section.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+        section.textColor = .secondaryLabelColor
+        let topRule = NSBox()
+        let bottomRule = NSBox()
+        for rule in [topRule, bottomRule] { rule.boxType = .separator }
+        for button in [openButton, actions] {
+            button.isBordered = false
+            button.target = self
+        }
+        openButton.action = #selector(openSelection)
+        actions.action = #selector(showActions)
+        let controls = NSStackView(views: [openButton, actions])
+        controls.spacing = Layout.inset
         footer.font = .preferredFont(forTextStyle: .caption1)
         footer.textColor = .secondaryLabelColor
-        for view in [field, scroll, footer] {
+        for view in [field, scroll, footer, topRule, bottomRule, section, controls] {
             content.addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
         }
         NSLayoutConstraint.activate([
             field.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Layout.inset),
             field.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Layout.inset),
-            field.centerYAnchor.constraint(equalTo: content.topAnchor, constant: Layout.searchHeight / 2 + Layout.inset / 2),
-            scroll.topAnchor.constraint(equalTo: content.topAnchor, constant: Layout.searchHeight + Layout.inset),
+            field.centerYAnchor.constraint(equalTo: content.topAnchor, constant: Layout.searchHeight / 2),
+            topRule.topAnchor.constraint(equalTo: content.topAnchor, constant: Layout.searchHeight),
+            topRule.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            topRule.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            section.topAnchor.constraint(equalTo: topRule.bottomAnchor, constant: Layout.inset / 2),
+            section.leadingAnchor.constraint(equalTo: field.leadingAnchor),
+            scroll.topAnchor.constraint(equalTo: section.bottomAnchor, constant: Layout.inset / 2),
+            bottomRule.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
+            bottomRule.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            bottomRule.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            controls.trailingAnchor.constraint(equalTo: field.trailingAnchor),
+            controls.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -Layout.footerHeight),
             footer.leadingAnchor.constraint(equalTo: field.leadingAnchor),
-            footer.trailingAnchor.constraint(equalTo: field.trailingAnchor),
+            footer.trailingAnchor.constraint(lessThanOrEqualTo: controls.leadingAnchor),
             footer.centerYAnchor.constraint(equalTo: content.bottomAnchor, constant: -Layout.footerHeight / 2)
         ])
     }
@@ -151,7 +181,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSSearchFieldDele
         matches = catalog.search(query: field.stringValue)
         table.reloadData()
         if !matches.isEmpty { select(0) }
-        footer.stringValue = matches.isEmpty ? "No matching applications" : shortcutHint ?? hint
+        section.stringValue = field.stringValue.isEmpty ? "Applications" : "Results"
+        footer.stringValue = matches.isEmpty ? "No matching applications" : shortcutHint ?? "Raycast Rust"
+        actions.isEnabled = !matches.isEmpty
+        openButton.isEnabled = !matches.isEmpty
     }
 
     private func select(_ row: Int) {
@@ -161,6 +194,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSSearchFieldDele
     }
 
     private func handleKey(_ key: Int) -> Bool {
+        if key == kVK_ANSI_K, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
+            if actions.isEnabled { showActions() }
+            return true
+        }
         switch key {
         case kVK_Escape: dismiss()
         case kVK_Return, kVK_ANSI_KeypadEnter: openSelection()
@@ -178,6 +215,21 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSSearchFieldDele
         let app = catalog.application(index: index)
         rows[index] = app
         return app
+    }
+
+    @objc private func showActions() {
+        guard application(at: table.selectedRow) != nil else { return }
+        let menu = NSMenu()
+        for (title, action) in [("Open Application", #selector(openSelection)), ("Show in Finder", #selector(revealSelection))] {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: actions.bounds.maxY), in: actions)
+    }
+
+    @objc private func revealSelection() {
+        guard let app = application(at: table.selectedRow) else { return }
+        dismiss()
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: app.path)])
     }
 
     @objc private func openSelection() {
@@ -198,7 +250,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSSearchFieldDele
             cell.identifier = Layout.cellID
             let image = NSImageView()
             let label = NSTextField(labelWithString: "")
-            for view in [image, label] {
+            let kind = NSTextField(labelWithString: "Application")
+            kind.textColor = .secondaryLabelColor
+            for view in [image, label, kind] {
                 cell.addSubview(view)
                 view.translatesAutoresizingMaskIntoConstraints = false
             }
@@ -210,7 +264,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSSearchFieldDele
                 image.widthAnchor.constraint(equalToConstant: Layout.icon.width),
                 image.heightAnchor.constraint(equalToConstant: Layout.icon.height),
                 label.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: Layout.inset / 2),
-                label.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor),
+                label.trailingAnchor.constraint(lessThanOrEqualTo: kind.leadingAnchor),
+                kind.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -Layout.inset / 2),
+                kind.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
                 label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
             ])
         }
