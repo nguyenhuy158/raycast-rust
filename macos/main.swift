@@ -21,6 +21,7 @@ private class LauncherPanel: NSPanel {
 }
 
 private enum SearchResult {
+    case windowCommand(WindowCommand)
     case fileCommand, file(FoundFile)
     case calculation(CalculatorAnswer)
     case queryHeading(String)
@@ -67,6 +68,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private var browsingEmoji = false
     private var browsingHistory = false
     private let clipboardTypes = NSPopUpButton()
+    private let windowManager = WindowManager()
     private var pasteTarget: NSRunningApplication?
     private let panel = LauncherPanel(contentRect: NSRect(origin: .zero, size: Layout.size),
         styleMask: [.titled, .fullSizeContentView, .closable], backing: .buffered, defer: false)
@@ -300,6 +302,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 matches.insert(contentsOf: found, at: 0)
                 if Quicklink.createTitle.localizedCaseInsensitiveContains(query) { matches.insert(.createQuicklink, at: 0) }
             }
+            let windows = WindowCommand.allCases.filter {
+                query.isEmpty || ($0.rawValue + " " + WindowCommand.category).localizedCaseInsensitiveContains(query)
+            }.map(SearchResult.windowCommand)
+            if query.isEmpty { matches.append(contentsOf: windows) } else { matches.insert(contentsOf: windows, at: 0) }
             if query.isEmpty { matches.append(.fileCommand) }
             else if QueryAction.files.rawValue.localizedCaseInsensitiveContains(query) { matches.insert(.fileCommand, at: 0) }
             if query.isEmpty { matches.append(.emojiCommand) }
@@ -369,6 +375,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         footer.toolTip = nil
         switch selectedResult {
         case .calculation: openButton.title = CalculatorAnswer.copyTitle + "  ↵"
+        case .windowCommand: openButton.title = "Run Command  ↵"
         case .fileCommand: openButton.title = "Open Command  ↵"
         case let .file(file):
             openButton.title = "Open  ↵"
@@ -510,6 +517,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
             items.append((history.active ? "Pause Recording" : "Start Recording", #selector(toggleCapture)))
             choices = items
+        } else if case let .windowCommand(command) = selectedResult {
+            choices = [(command.rawValue, #selector(openSelection))]
         } else if case .calculation = selectedResult {
             choices = [(CalculatorAnswer.copyTitle, #selector(openSelection))]
         } else if case let .queryAction(action) = selectedResult {
@@ -616,6 +625,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     @objc private func openSelection() {
+        if case let .windowCommand(command) = selectedResult {
+            if let error = windowManager.apply(command, to: pasteTarget) { footer.stringValue = error; footer.toolTip = error }
+            else { dismiss() }
+            return
+        }
         if case .fileCommand = selectedResult { showFiles(""); return }
         if case let .file(file) = selectedResult {
             if NSWorkspace.shared.open(file.url) { dismiss() } else { footer.stringValue = "Could not open this file" }
@@ -812,6 +826,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         let type: String
         let icon: NSImage?
         switch matches[row] {
+        case let .windowCommand(command):
+            title = command.rawValue
+            type = WindowCommand.category
+            icon = NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil)
         case .fileCommand:
             title = QueryAction.files.rawValue
             type = "Command"
