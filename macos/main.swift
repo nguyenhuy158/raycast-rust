@@ -25,6 +25,8 @@ private enum SearchResult {
     case clipboardCommand
     case createQuicklink
     case quicklink(Quicklink)
+    case emoji(EmojiMatch)
+    case emojiCommand
     case notesCommand
     case clip(ClipboardEntry)
 }
@@ -40,10 +42,12 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private let catalog = Catalog()
     private lazy var note = FloatingNote()
     private var matches: [SearchResult] = []
+    private static let emojiTitle = "Emoji Picker"
     private static let clipboardTitle = "Clipboard History"
     private static let captureKey = "clipboardCaptureEnabled"
     private let history = ClipboardHistory(archive: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Raycast Rust/PinnedClipboard.plist"))
+    private var browsingEmoji = false
     private var browsingHistory = false
     private let clipboardTypes = NSPopUpButton()
     private var pasteTarget: NSRunningApplication?
@@ -201,6 +205,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private func show() {
         if let front = NSWorkspace.shared.frontmostApplication, front != .current { pasteTarget = front }
+        browsingEmoji = false
         browsingHistory = false
         field.placeholderString = "Search applications and commands…"
         field.stringValue = ""
@@ -220,7 +225,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private func refresh() {
         let query = field.stringValue
         clipboardTypes.isHidden = !browsingHistory
-        if browsingHistory {
+        if browsingEmoji {
+            matches = searchEmoji(query: query).map(SearchResult.emoji)
+        } else if browsingHistory {
             let kind = clipboardTypes.titleOfSelectedItem.flatMap(ClipboardKind.init(rawValue:))
             matches = history.entries.filter { $0.matches(query, kind: kind) }.map(SearchResult.clip)
         } else {
@@ -234,6 +241,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 matches.insert(contentsOf: found, at: 0)
                 if Quicklink.createTitle.localizedCaseInsensitiveContains(query) { matches.insert(.createQuicklink, at: 0) }
             }
+            if query.isEmpty { matches.append(.emojiCommand) }
+            else if Self.emojiTitle.localizedCaseInsensitiveContains(query) { matches.insert(.emojiCommand, at: 0) }
             if query.isEmpty { matches.append(.notesCommand) }
             else if FloatingNote.title.localizedCaseInsensitiveContains(query) { matches.insert(.notesCommand, at: 0) }
             if query.isEmpty { matches.append(.clipboardCommand) }
@@ -244,6 +253,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         section.stringValue = browsingHistory ? Self.clipboardTitle : "Results"
         footer.stringValue = browsingHistory ? (history.active ? "Recording · esc to return" : "Recording paused") : shortcutHint ?? "Raycast Rust"
         if matches.isEmpty && !browsingHistory { footer.stringValue = "No matching applications or commands" }
+        if browsingEmoji {
+            section.stringValue = Self.emojiTitle
+            footer.stringValue = matches.isEmpty ? "No matching emoji" : (canInsert ? "Return to insert · Esc to go back" : "Copy, then paste in your destination app")
+        }
         actions.isEnabled = browsingHistory || !matches.isEmpty
         openButton.isEnabled = !matches.isEmpty || (browsingHistory && !history.active)
         updatePrimaryAction()
@@ -262,9 +275,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private func updatePrimaryAction() {
         switch selectedResult {
+        case .emoji: openButton.title = canInsert ? "Insert Emoji  ↵" : "Copy Emoji  ↵"
         case .application: openButton.title = "Open Application  ↵"
         case .quicklink: openButton.title = "Open Quicklink  ↵"
-        case .createQuicklink, .notesCommand, .clipboardCommand: openButton.title = "Open Command  ↵"
+        case .emojiCommand, .createQuicklink, .notesCommand, .clipboardCommand: openButton.title = "Open Command  ↵"
         case .clip: openButton.title = "Paste Entry  ↵"
         case nil: openButton.title = browsingHistory && !history.active ? "Start Recording" : "Open"
         }
@@ -297,7 +311,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         switch key {
         case kVK_Escape:
-            if browsingHistory { show() } else { dismiss() }
+            if browsingHistory || browsingEmoji { show() } else { dismiss() }
         case kVK_Return, kVK_ANSI_KeypadEnter: openSelection()
         case kVK_UpArrow: select(table.selectedRow - 1)
         case kVK_DownArrow: select(table.selectedRow + 1)
@@ -326,6 +340,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
             items.append((history.active ? "Pause Recording" : "Start Recording", #selector(toggleCapture)))
             choices = items
+        } else if browsingEmoji {
+            choices = canInsert ? [("Insert Emoji", #selector(openSelection)), ("Copy Emoji", #selector(copyEmoji))] : [("Copy Emoji", #selector(copyEmoji))]
         } else if application(at: table.selectedRow) == nil {
             choices = [("Open Command", #selector(openSelection))]
         } else {
@@ -400,6 +416,17 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             else { footer.stringValue = "Could not open quicklink" }
             return
         }
+        if case .emojiCommand = selectedResult {
+            browsingEmoji = true
+            field.stringValue = ""
+            field.placeholderString = "Search emoji by name or shortcode…"
+            refresh()
+            return
+        }
+        if case let .emoji(emoji) = selectedResult {
+            if canInsert { pasteIntoTarget(text: emoji.glyph) } else { copyEmoji() }
+            return
+        }
         if case .notesCommand = selectedResult { panel.orderOut(nil); note.show(); return }
         if case .clipboardCommand = selectedResult {
             clipboardTypes.selectItem(at: 0)
@@ -412,25 +439,47 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if browsingHistory {
             guard let entry = selectedClip else { if !history.active { toggleCapture() }; return }
             guard history.restore(entry) else { footer.stringValue = "Copy failed"; return }
-            guard let target = pasteTarget, !target.isTerminated, AXIsProcessTrusted() else {
-                footer.stringValue = "Copied. Press ⌘V in the destination app."
-                return
-            }
-            dismiss()
-            target.activate(options: [])
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
-                guard NSWorkspace.shared.frontmostApplication == target else { return }
-                for down in [true, false] {
-                    let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: down)
-                    event?.flags = .maskCommand
-                    event?.postToPid(target.processIdentifier)
-                }
-            }
+            pasteIntoTarget()
             return
         }
         guard let app = application(at: table.selectedRow) else { return }
         if NSWorkspace.shared.open(URL(fileURLWithPath: app.path)) { dismiss() }
         else { footer.stringValue = "Could not open " + app.name }
+    }
+
+    private var canInsert: Bool { pasteTarget?.isTerminated == false && AXIsProcessTrusted() }
+
+    private func copySelectedEmoji() -> Bool {
+        guard case let .emoji(emoji) = selectedResult else { return false }
+        NSPasteboard.general.clearContents()
+        let copied = NSPasteboard.general.setString(emoji.glyph, forType: .string)
+        footer.stringValue = copied ? "Emoji copied" : "Copy failed"
+        return copied
+    }
+
+    @objc private func copyEmoji() { _ = copySelectedEmoji() }
+
+    private func pasteIntoTarget(text: String? = nil) {
+        guard let target = pasteTarget, !target.isTerminated, AXIsProcessTrusted() else {
+            footer.stringValue = text == nil ? "Copied. Press ⌘V in the destination app." : "Choose Actions → Copy Emoji, or allow Accessibility to insert."
+            return
+        }
+        dismiss()
+        target.activate(options: [])
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
+            guard NSWorkspace.shared.frontmostApplication == target else { return }
+            for down in [true, false] {
+                let key = text == nil ? kVK_ANSI_V : kVK_ANSI_A
+                let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: down)
+                if let text {
+                    let units = Array(text.utf16)
+                    event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+                } else {
+                    event?.flags = .maskCommand
+                }
+                event?.postToPid(target.processIdentifier)
+            }
+        }
     }
 
     private func createQuicklink() {
@@ -474,6 +523,14 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             title = link.name
             type = "Quicklink"
             icon = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
+        case let .emoji(item):
+            title = item.glyph + "  " + item.name
+            type = "Emoji"
+            icon = nil
+        case .emojiCommand:
+            title = Self.emojiTitle
+            type = "Command"
+            icon = NSImage(systemSymbolName: "face.smiling", accessibilityDescription: nil)
         case .notesCommand:
             title = FloatingNote.title
             type = "Command"
