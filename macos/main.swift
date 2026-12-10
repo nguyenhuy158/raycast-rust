@@ -42,7 +42,7 @@ private enum SearchResult {
     case queryHeading(String)
     case queryAction(QueryAction)
     case application(UInt64)
-    case createSnippet, searchSnippets(String)
+    case createSnippet, importSnippets, searchSnippets(String)
     case snippet(Snippet)
     case clipboardCommand
     case createQuicklink, quicklinkTransfer(QuicklinkTransfer)
@@ -389,7 +389,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             else if QueryAction.files.rawValue.localizedCaseInsensitiveContains(query) { matches.insert(.fileCommand, at: 0) }
             if query.isEmpty { matches.append(.emojiCommand) }
             else if Self.emojiTitle.localizedCaseInsensitiveContains(query) { matches.insert(.emojiCommand, at: 0) }
-            for (title, result) in [(Snippet.createTitle, SearchResult.createSnippet), (Snippet.searchTitle, .searchSnippets(""))] {
+            for (title, result) in [(Snippet.createTitle, SearchResult.createSnippet), (Snippet.searchTitle, .searchSnippets("")), (Snippet.importTitle, .importSnippets)] {
                 if query.isEmpty { matches.append(result) }
                 else if title.localizedCaseInsensitiveContains(query) { matches.insert(result, at: 0) }
             }
@@ -500,7 +500,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .queryHeading: openButton.title = ""
         case .queryAction(let action): openButton.title = action.rawValue + "  ↵"
         case .snippet: openButton.title = canInsert ? "Paste Snippet  ↵" : "Copy Snippet  ↵"
-        case .createSnippet, .searchSnippets: openButton.title = "Open Command  ↵"
+        case .importSnippets, .createSnippet, .searchSnippets: openButton.title = "Open Command  ↵"
         case .emoji: openButton.title = canInsert ? "Insert Emoji  ↵" : "Copy Emoji  ↵"
         case .application: openButton.title = "Open Application  ↵"
         case .quicklink: openButton.title = "Open Quicklink  ↵"
@@ -636,6 +636,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .clipboardCommand: return .clipboardHistory
         case let .quicklinkTransfer(command): return .quicklinkTransfer(command.rawValue)
         case .createQuicklink: return .createQuicklink
+        case .importSnippets: return .importSnippets
         case .createSnippet: return .createSnippet
         case .searchSnippets(""): return .searchSnippets
         case .focusCommand: return .focus
@@ -689,6 +690,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 items += [("Copy Snippet", #selector(copySnippet)), ("Edit Snippet…", #selector(editSnippet)), ("Delete Snippet…", #selector(deleteSnippet))]
             }
             if browsingSnippets {
+                items.append((Snippet.importTitle, #selector(importSnippets)))
                 items.append((Snippet.createTitle, #selector(createSnippet)))
                 items.append((UserDefaults.standard.bool(forKey: SnippetLibrary.expansionKey) ? "Disable Keyword Expansion" : "Enable Keyword Expansion", #selector(toggleSnippetExpansion)))
             }
@@ -1017,6 +1019,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             showSnippets(query)
             return
         }
+        if case .importSnippets = selectedResult { importSnippets(); return }
         if case .createSnippet = selectedResult { createSnippet(); return }
         if case .snippet = selectedResult {
             if copySnippetValue(), canInsert { pasteIntoTarget() }
@@ -1127,6 +1130,50 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         field.placeholderString = "Search snippets by name, keyword or text…"
         refresh()
         panel.makeFirstResponder(field)
+    }
+
+    @objc private func importSnippets() {
+        let picker = NSOpenPanel()
+        picker.title = Snippet.importTitle
+        picker.allowedContentTypes = [.json]
+        picker.beginSheetModal(for: panel) { [weak self] response in
+            guard let self, response == .OK, let file = picker.url else { return }
+            self.previewSnippets(file)
+        }
+    }
+
+    private func previewSnippets(_ file: URL) {
+        let snapshot = snippetLibrary.items
+        let existing = snapshot.map { TransferSnippet(name: $0.name, text: $0.body, keyword: $0.keyword.isEmpty ? nil : $0.keyword) }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try previewSnippetFile(path: file.path, existing: existing) }
+            DispatchQueue.main.async {
+                let alert = NSAlert()
+                alert.messageText = Snippet.importTitle
+                switch result {
+                case .failure(let error):
+                    switch error as? SnippetImportError {
+                    case .Read: alert.informativeText = "Could not read the selected file."
+                    case .Size: alert.informativeText = "Choose a JSON file of up to 16 MiB."
+                    default: alert.informativeText = "Choose a JSON list with a valid name, text and optional keyword for each snippet."
+                    }
+                    alert.beginSheetModal(for: self.panel)
+                case .success(let plan):
+                    let summary = "Ready to import: \(plan.additions.count). Duplicates skipped: \(plan.duplicates). Keywords omitted because they are already in use: \(plan.occupiedKeywords)."
+                    alert.informativeText = summary
+                    if !plan.additions.isEmpty { alert.addButton(withTitle: "Import") }
+                    alert.addButton(withTitle: plan.additions.isEmpty ? "Done" : "Cancel")
+                    alert.beginSheetModal(for: self.panel) { response in
+                        guard !plan.additions.isEmpty, response == .alertFirstButtonReturn else { return }
+                        do {
+                            try self.snippetLibrary.applyImport(plan, to: snapshot)
+                            self.showSnippets("")
+                            self.footer.stringValue = "Imported \(plan.additions.count) · Skipped \(plan.duplicates) · Keywords omitted \(plan.occupiedKeywords)"
+                        } catch { self.footer.stringValue = error.localizedDescription }
+                    }
+                }
+            }
+        }
     }
 
     @objc private func createSnippet() { showSnippetEditor(nil) }
@@ -1342,6 +1389,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             title = item.glyph + "  " + item.name
             type = "Emoji"
             icon = nil
+        case .importSnippets:
+            title = Snippet.importTitle
+            icon = NSImage(systemSymbolName: "list.bullet.rectangle.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.white, .systemRed]))
+            type = "Command"
         case .createSnippet, .searchSnippets:
             if case .createSnippet = matches[row] { title = Snippet.createTitle } else { title = Snippet.searchTitle }
             icon = NSImage(systemSymbolName: "text.badge.plus", accessibilityDescription: nil)
@@ -1421,6 +1473,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         let source: String?
         switch matches[row] {
         case let .queryAction(action): source = action.source
+        case .importSnippets: source = "Snippets"
         case .quicklinkTransfer: source = QuicklinkTransfer.category
         case .systemCommand: source = SystemCommand.category
         default: source = nil

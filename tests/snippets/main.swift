@@ -39,3 +39,31 @@ for invalid in [#"{uuid format="x"}"#, "{time offset=+ 1h}", #"{date format="MM"
     precondition(expanded(invalid) == invalid)
 }
 print("Snippet weekday, time, datetime, UUID, DST calendar offsets and invalid placeholders passed")
+
+let json = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? FileManager.default.removeItem(at: json) }
+let records = #"[{"name":"One","text":"first","keyword":"!one"},{"name":"Two","text":"second","keyword":"!one"},{"name":"Three","text":"third"},{"name":"One","text":"first","keyword":"!one"}]"#
+try Data(records.utf8).write(to: json)
+func preview() throws -> SnippetImportPlan {
+    let existing = library.items.map { TransferSnippet(name: $0.name, text: $0.body, keyword: $0.keyword.isEmpty ? nil : $0.keyword) }
+    return try previewSnippetFile(path: json.path, existing: existing)
+}
+let importPlan = try preview()
+precondition(importPlan.additions.count == 3 && importPlan.occupiedKeywords == 1 && importPlan.duplicates == 1)
+let original = library.items
+try library.applyImport(importPlan, to: original)
+let retried = try preview()
+precondition(retried.additions.isEmpty && retried.duplicates == 4)
+let reopened = SnippetLibrary(defaults)
+precondition(reopened.items == library.items && reopened.items.first { $0.name == "Two" }?.keyword == "")
+do {
+    try library.applyImport(importPlan, to: original)
+    fatalError("Accepted a stale preview")
+} catch SnippetLibrary.Failure.changed {}
+try Data(#"[{"name":"OK","text":"valid"},{"name":"Missing text"}]"#.utf8).write(to: json)
+do {
+    _ = try preview()
+    fatalError("Accepted partial input")
+} catch SnippetImportError.Format {}
+precondition(library.items == reopened.items)
+print("Snippet JSON import, keyword collisions, retry, relaunch, invalid file and stale preview passed")
