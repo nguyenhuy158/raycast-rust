@@ -7,6 +7,10 @@ struct NoteDocument {
     let text: String
     let modified: Date
 
+    func matches(_ query: String) -> Bool {
+        query.isEmpty || title.localizedStandardContains(query) || text.localizedStandardContains(query)
+    }
+
     static func title(for text: String) -> String {
         let first = text.prefix { !$0.isNewline }.trimmingCharacters(in: .whitespaces)
         let heading = first.prefix { $0 == "#" }

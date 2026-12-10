@@ -53,7 +53,7 @@ precondition(writtenSecond == second)
 let legacyAfter = try Data(contentsOf: file)
 precondition(legacyAfter == legacyBefore)
 let documents = try reopened.library.documents()
-let matches = documents.filter { $0.text.localizedStandardContains("unique keyword") }
+let matches = documents.filter { $0.matches("unique keyword") }
 precondition(matches.count == 1 && matches[0].title == "Project outline")
 let switchedToSecond = try reopened.open(secondURL)
 precondition(switchedToSecond)

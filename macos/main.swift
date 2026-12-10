@@ -256,8 +256,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         fileSearch.cancel()
         browsingSchedule = false
         schedule.clear()
-        noteSearchID = nil
-        noteDocuments = []
+        clearNoteSearch()
         browsingFiles = false
         browsingSnippets = false
         browsingEmoji = false
@@ -274,6 +273,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         browsingSchedule = false
         schedule.clear()
         closeActions()
+        clearNoteSearch()
         fileSearch.cancel()
         panel.orderOut(nil)
         NSApp.hide(nil)
@@ -335,7 +335,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         var calculatorStatus: String?
         clipboardTypes.isHidden = !browsingHistory
         if noteSearchID != nil {
-            matches = noteDocuments.filter { query.isEmpty || $0.text.localizedStandardContains(query) || $0.title.localizedStandardContains(query) }.map(SearchResult.noteDocument)
+            matches = noteDocuments.filter { $0.matches(query) }.map(SearchResult.noteDocument)
         } else if browsingSnippets {
             matches = snippetLibrary.items.filter { $0.matches(query) }.map(SearchResult.snippet)
         } else if browsingEmoji {
@@ -905,8 +905,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             do {
                 guard try note.open(document.url) else { return }
                 panel.orderOut(nil)
-                noteSearchID = nil
-                noteDocuments = []
+                clearNoteSearch()
             } catch { footer.stringValue = error.localizedDescription }
             return
         }
@@ -928,6 +927,14 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         guard let app = application(at: table.selectedRow) else { return }
         if NSWorkspace.shared.open(URL(fileURLWithPath: app.path)) { dismiss() }
         else { footer.stringValue = "Could not open " + app.name }
+    }
+
+    private func clearNoteSearch() {
+        guard noteSearchID != nil else { return }
+        noteSearchID = nil
+        noteDocuments = []
+        matches = []
+        table.reloadData()
     }
 
     private func searchNotes() {
