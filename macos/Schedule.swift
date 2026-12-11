@@ -77,9 +77,11 @@ struct ScheduleDraft {
     let start: Date
     let end: Date
     let calendarID: String
+    let location: String?
+    let notes: String?
     let meeting: URL?
 
-    init(title: String, start: Date, end: Date, calendarID: String, link: String) throws {
+    init(title: String, start: Date, end: Date, calendarID: String, link: String, location: String = "", notes: String = "") throws {
         self.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let value = link.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !self.title.isEmpty else { throw ScheduleError.title }
@@ -90,6 +92,8 @@ struct ScheduleDraft {
         self.start = start
         self.end = end
         self.calendarID = calendarID
+        self.location = location.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : location
+        self.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : notes
     }
 }
 
@@ -152,6 +156,8 @@ final class NativeScheduleSource: ScheduleSource {
         event.title = draft.title
         event.startDate = draft.start
         event.endDate = draft.end
+        event.location = draft.location
+        event.notes = draft.notes
         event.url = draft.meeting
         try store.save(event, span: .thisEvent, commit: true)
     }
