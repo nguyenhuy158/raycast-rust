@@ -66,6 +66,13 @@ func press(_ characters: String, _ code: Int, _ modifiers: NSEvent.ModifierFlags
                                 charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(code))!
     return restored.performKeyEquivalent(with: event)
 }
+precondition(press("f", kVK_ANSI_F, .command))
+let noteScroll = restored.contentView as! NSScrollView
+precondition(noteScroll.isFindBarVisible && newText.usesFindBar)
+let hideFind = NSMenuItem()
+hideFind.tag = NSTextFinder.Action.hideFindInterface.rawValue
+newText.performTextFinderAction(hideFind)
+precondition(!noteScroll.isFindBarVisible)
 precondition(press("P", kVK_ANSI_P, [.shift, .command]))
 let pinned = try NoteLibrary(legacy: file).documents()
 precondition(pinned.first?.url == file && pinned.first?.pinnedAt != nil)
