@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 func resolved(_ target: String, query: String = "cà phê & #?") -> URL? {
     Quicklink(name: "Fixture", target: target, application: nil).destination(query: query)
@@ -61,3 +61,22 @@ precondition(QuicklinkTemplate("https://example.org/{argument | raw}")?.destinat
 precondition(QuicklinkTemplate("https://example.org/{argument|percent-encode}")?.destination(["a b"])?.absoluteString == "https://example.org/a%20b")
 precondition(QuicklinkTemplate("https://example.org/{argument|unknown}") == nil)
 precondition(QuicklinkTemplate("https://{argument|raw}/") == nil)
+
+let privateBoard = NSPasteboard.withUniqueName()
+defer { privateBoard.releaseGlobally() }
+privateBoard.setString("  Café & {argument}  ", forType: .string)
+let mixed = QuicklinkTemplate("https://example.org/find?q={clipboard|trim|uppercase}&again={clipboard|trim}&page={argument}")!
+precondition(mixed.fields.count == 1)
+var clipboardReads = 0
+let mixedURL = mixed.destination(["2"]) {
+    clipboardReads += 1
+    return privateBoard.string(forType: .string)
+}!
+precondition(clipboardReads == 1)
+precondition(URLComponents(url: mixedURL, resolvingAgainstBaseURL: false)?.queryItems?.map(\.value) == ["CAFÉ & {ARGUMENT}", "Café & {argument}", "2"])
+privateBoard.clearContents()
+privateBoard.setData(Data([1]), forType: .tiff)
+let clipboardOnly = QuicklinkTemplate("https://example.org/{clipboard|json-stringify}")!
+precondition(clipboardOnly.fields.isEmpty && clipboardOnly.destination([], clipboard: { privateBoard.string(forType: .string) })?.absoluteString == "https://example.org/")
+precondition(QuicklinkTemplate("https://example.org/static")!.destination([], clipboard: { fatalError("Unexpected clipboard access") }) != nil)
+precondition(QuicklinkTemplate("https://{clipboard|raw}/") == nil)

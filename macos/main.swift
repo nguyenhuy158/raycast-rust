@@ -2012,7 +2012,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             guard let template = QuicklinkTemplate(link.target) else { footer.stringValue = "Unsupported Quicklink"; return }
             let fields = template.fields.map(Quicklink.input)
             if !fields.isEmpty, !Quicklink.prompt(link.name, fields: fields, action: "Open") { return }
-            guard let url = template.destination(fields.map(\.stringValue)) else { footer.stringValue = "Enter all Quicklink arguments"; return }
+            guard let url = template.destination(fields.map(\.stringValue), clipboard: { NSPasteboard.general.string(forType: .string) }) else { footer.stringValue = "Enter all Quicklink arguments"; return }
             let opener = link.opener
             if link.openWith != nil, opener == nil { footer.stringValue = "Quicklink application is unavailable"; return }
             if let application = opener {
