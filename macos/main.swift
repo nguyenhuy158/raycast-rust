@@ -130,6 +130,9 @@ private enum SearchResult {
     case fileCommand, file(FoundFile)
     case calculation(CalculatorAnswer)
     case queryHeading(String)
+    case menuSearch(String)
+    case menuItem(ApplicationMenuItem)
+    case menuSettings
     case queryAction(QueryAction)
     case application(UInt64)
     case createSnippet, importSnippets, exportSnippets, searchSnippets(String)
@@ -199,6 +202,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private var wantsCalendarEditor = false
     private var reminderTimer: Timer?
     private var browsingSchedule = false
+    private var menuRequest: UUID?
+    private var menuItems: [ApplicationMenuItem] = []
+    private var menuStatus: String?
     private var browsingFiles = false
     private var browsingQuicklinks = false
     private var browsingSnippets = false
@@ -449,9 +455,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private func reopenLauncher() {
         guard resumeAfterOutsideClick else { show(); return }
         resumeAfterOutsideClick = false
+        let priorTarget = pasteTarget
         if let front = NSWorkspace.shared.frontmostApplication, front != .current { pasteTarget = front }
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
+        if menuRequest != nil, priorTarget != pasteTarget { showMenuItems(field.stringValue) }
     }
 
     private func toggle() {
@@ -470,6 +478,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         browsingSchedule = false
         if !calendarMenu.showing { schedule.clear() }
         clearNoteSearch()
+        menuRequest = nil
+        menuItems = []
         browsingFiles = false
         browsingQuicklinks = false
         browsingSnippets = false
@@ -495,7 +505,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private var scrollingResultsTop: NSLayoutConstraint?
 
     private var isRoot: Bool {
-        !browsingSchedule && !browsingFiles && !browsingQuicklinks && !browsingSnippets && !browsingEmoji && !browsingHistory && noteSearchID == nil
+        menuRequest == nil && !browsingSchedule && !browsingFiles && !browsingQuicklinks && !browsingSnippets && !browsingEmoji && !browsingHistory && noteSearchID == nil
     }
 
     private var canUpdateRootReminder: Bool {
@@ -602,6 +612,17 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             updatePrimaryAction()
             return
         }
+        if menuRequest != nil {
+            clipboardTypes.isHidden = true
+            section.stringValue = MenuItemSearch.title
+            matches = AXIsProcessTrusted() ? menuItems.filter { $0.matches(query) }.map(SearchResult.menuItem) : [.menuSettings]
+            table.reloadData()
+            if !matches.isEmpty { select(0) }
+            actions.isEnabled = false
+            footer.stringValue = menuStatus ?? (matches.isEmpty ? "No matching menu items" : "")
+            updatePrimaryAction()
+            return
+        }
         if browsingFiles {
             matches = []
             table.reloadData()
@@ -648,6 +669,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             matches = catalog.search(query: query).map(SearchResult.application)
             let links = builtInLinks + ((try? savedLinks) ?? [])
             let found = Quicklink.matching(query, in: links).map(SearchResult.quicklink)
+            if query.isEmpty || MenuItemSearch.title.localizedStandardContains(query) { matches.append(.menuSearch("")) }
             if query.isEmpty {
                 matches.append(contentsOf: found)
                 matches.append(.searchQuicklinks)
@@ -744,6 +766,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             } else if let answer = CalculatorAnswer.arithmetic(query) {
                 matches.insert(.calculation(answer), at: 0)
             }
+
             let ranked = aliases.matching(query).compactMap(resolveCommand)
             if !ranked.isEmpty {
                 let ids = Set(ranked.compactMap(favoriteID))
@@ -763,6 +786,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 matches.append(.queryAction(.google))
                 if !Snippet.searchTitle.localizedCaseInsensitiveContains(query) { matches.append(.searchSnippets(query)) }
                 matches.append(.queryAction(.dictionary))
+                if !MenuItemSearch.title.localizedStandardContains(query) { matches.append(.menuSearch(query)) }
             }
         }
         if case .calculation = matches.first { rootSection = CalculatorAnswer.title }
@@ -833,6 +857,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             footer.stringValue = (file.url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
             footer.lineBreakMode = .byTruncatingMiddle
             footer.toolTip = file.url.path
+        case .menuSearch: title = "Open Command"
+        case .menuSettings: title = MenuItemSearch.settingsTitle
+        case .menuItem: title = MenuItemSearch.runTitle
         case .queryHeading: title = ""
         case .queryAction(let action): title = action.rawValue
         case .snippet: title = canInsert ? "Paste Snippet" : "Copy Snippet"
@@ -845,6 +872,13 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .quickAICommand, .emojiCommand, .searchQuicklinks, .createQuicklink, .quicklinkTransfer, .notesCommand, .createNote, .createDailyNote, .searchNotes, .focusCommand, .editFocusCommand, .settingsCommand, .sequence, .clipboardCommand: title = "Open Command"
         case .clip: title = "Paste Entry"
         case nil: title = browsingHistory && !history.active ? "Start Recording" : "Open"
+        }
+        if menuRequest != nil {
+            switch selectedResult {
+            case .menuSettings: openButton.isEnabled = true
+            case let .menuItem(item): openButton.isEnabled = item.enabled
+            default: openButton.isEnabled = false
+            }
         }
         openButton.updateTitle(title)
     }
@@ -904,7 +938,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
         }
         if key == kVK_Tab, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty == true,
-           !browsingSchedule, !browsingFiles, !browsingQuicklinks, !browsingSnippets, !browsingEmoji, !browsingHistory, noteSearchID == nil {
+           isRoot {
             panel.orderOut(nil)
             quickAI.open(field.stringValue)
             return true
@@ -962,7 +996,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         switch key {
         case kVK_Escape:
-            if browsingHistory || browsingEmoji || browsingSnippets || browsingQuicklinks || browsingFiles || browsingSchedule || noteSearchID != nil { show() } else { dismiss() }
+            if menuRequest != nil || browsingHistory || browsingEmoji || browsingSnippets || browsingQuicklinks || browsingFiles || browsingSchedule || noteSearchID != nil { show() } else { dismiss() }
         case kVK_Return, kVK_ANSI_KeypadEnter: openSelection()
         case kVK_UpArrow: select(table.selectedRow - 1)
         case kVK_DownArrow: select(table.selectedRow + 1)
@@ -997,6 +1031,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case let .windowCommand(command): return .window(command.rawValue)
         case .createCalendarEvent: return .createCalendarEvent
         case .scheduleCommand: return .mySchedule
+        case .menuSearch(""): return .searchMenuItems
         case .fileCommand: return .searchFiles
         case .emojiCommand: return .emojiPicker
         case .clipboardCommand: return .clipboardHistory
@@ -1036,6 +1071,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .quickAI: return .quickAICommand
         case .createCalendarEvent: return .createCalendarEvent
         case .mySchedule: return .scheduleCommand
+        case .searchMenuItems: return .menuSearch("")
         case .searchFiles: return .fileCommand
         case .emojiPicker: return .emojiCommand
         case .clipboardHistory: return .clipboardCommand
@@ -1207,6 +1243,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             choices = [(command.rawValue, #selector(openSelection))]
         } else if case .calculation = selectedResult {
             choices = [(CalculatorAnswer.copyTitle, #selector(openSelection))]
+        } else if case .menuSearch = selectedResult {
+            choices = [(MenuItemSearch.title, #selector(openSelection))]
         } else if case let .queryAction(action) = selectedResult {
             choices = [(action.rawValue, #selector(openSelection))]
         } else if browsingEmoji, case let .emoji(item) = selectedResult {
@@ -1613,6 +1651,33 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
     }
 
+    private func showMenuItems(_ term: String) {
+        let request = UUID()
+        menuRequest = request
+        menuItems = []
+        field.stringValue = term
+        field.placeholderString = "Search menu items…"
+        panel.makeFirstResponder(field)
+        guard AXIsProcessTrusted() else {
+            menuStatus = "Allow Accessibility access to search application menus."
+            refresh()
+            return
+        }
+        guard let app = pasteTarget, !app.isTerminated else {
+            menuStatus = "Open the launcher from the application whose menu you want to search."
+            refresh()
+            return
+        }
+        menuStatus = "Reading application menu…"
+        refresh()
+        MenuItemSearch.load(pid: app.processIdentifier) { [weak self] entries, status in
+            guard let self, self.menuRequest == request else { return }
+            self.menuItems = entries
+            self.menuStatus = status
+            self.refresh()
+        }
+    }
+
     private func showFiles(_ term: String) {
         browsingFiles = true
         field.placeholderString = "Search files and folders…"
@@ -1696,6 +1761,18 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         if case .screenshotSearch = selectedResult { openScreenshotSearch(); return }
         if case .screenshotLatest = selectedResult { pasteLatestScreenshot(); return }
+        if case let .menuSearch(term) = selectedResult { showMenuItems(term); return }
+        if case .menuSettings = selectedResult {
+            if NSWorkspace.shared.open(MenuItemSearch.settingsURL) { dismiss() }
+            else { footer.stringValue = "Open Privacy & Security → Accessibility in System Settings." }
+            return
+        }
+        if case let .menuItem(item) = selectedResult {
+            guard item.enabled else { return }
+            if item.perform() { dismiss() }
+            else { footer.stringValue = "This menu item is no longer available." }
+            return
+        }
         if case .fileCommand = selectedResult { showFiles(""); return }
         if case let .file(file) = selectedResult {
             if NSWorkspace.shared.open(file.url) { fileSearch.recordOpen(file.url); dismiss() } else { footer.stringValue = "Could not open this file" }
@@ -2307,6 +2384,18 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 label.centerYAnchor.constraint(equalTo: container.centerYAnchor)
             ])
             return container
+        case .menuSearch:
+            title = MenuItemSearch.title
+            type = "Command"
+            icon = NSImage(systemSymbolName: "menubar.rectangle", accessibilityDescription: nil)
+        case .menuSettings:
+            title = MenuItemSearch.settingsTitle
+            type = ""
+            icon = NSImage(systemSymbolName: "accessibility", accessibilityDescription: nil)
+        case let .menuItem(item):
+            title = item.title
+            type = item.enabled ? item.path : item.path + " · Disabled"
+            icon = NSImage(systemSymbolName: "menubar.rectangle", accessibilityDescription: nil)
         case let .queryAction(action):
             title = action.rawValue
             type = action == .google ? "Quicklink" : "Command"
@@ -2437,6 +2526,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         let source: String?
         switch matches[row] {
+        case .menuSearch: source = MenuItemSearch.category
         case let .queryAction(action): source = action.source
         case .createSnippet, .searchSnippets, .exportSnippets, .importSnippets: source = "Snippets"
         case .searchQuicklinks, .quicklinkTransfer: source = QuicklinkTransfer.category
