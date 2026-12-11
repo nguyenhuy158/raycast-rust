@@ -189,7 +189,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private var actionPanel: ActionPanel?
     private var snippetEditor: SnippetEditor?
     private let snippetLibrary = SnippetLibrary()
-    private lazy var snippetExpansion = SnippetExpansion(snippetLibrary)
+    private lazy var snippetExpansion = SnippetExpansion(snippetLibrary, history: history.snippetHistory)
     private let fileSearch = FileSearch()
     private lazy var screenshotStore = ScreenshotStore()
     private var screenshotPicker: ScreenshotPicker?
@@ -2059,7 +2059,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private func copySnippetValue() -> Bool {
         guard case let .snippet(item) = selectedResult else { return false }
-        let copied = item.copy(to: .general)
+        let copied = item.copy(to: .general, history: history.snippetHistory)
         footer.stringValue = copied ? "Snippet copied" : "Copy failed"
         return copied
     }

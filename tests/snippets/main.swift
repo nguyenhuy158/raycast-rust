@@ -108,19 +108,19 @@ let clipboardSnippet = Snippet(id: UUID(), name: "Pasteboard fixture", keyword: 
 let copiedText = "cà phê\n{uuid}"
 board.setString(copiedText, forType: .string)
 var reads = 0
-let rendered = clipboardSnippet.render {
+let rendered = clipboardSnippet.render(clipboard: {
     reads += 1
     return board.string(forType: .string)
-}
+})
 precondition(reads == 1 && rendered == "Left " + copiedText + " / " + copiedText + " Right")
 precondition(clipboardSnippet.copy(to: board) && board.string(forType: .string) == rendered)
 board.clearContents()
-precondition(clipboardSnippet.render { board.string(forType: .string) } == "Left  /  Right")
+precondition(clipboardSnippet.render(clipboard: { board.string(forType: .string) }) == "Left  /  Right")
 board.setData(Data([1]), forType: .tiff)
 precondition(clipboardSnippet.copy(to: board) && board.string(forType: .string) == "Left  /  Right")
-let unsupported = "{clipboard offset=1} {clipboard | uppercase | unknown} {date | uppercase}"
+let unsupported = "{clipboard offset=-1} {clipboard | uppercase | unknown} {date | uppercase}"
 let untouched = Snippet(id: UUID(), name: "Unsupported", keyword: "", body: unsupported)
-precondition(untouched.render { fatalError("Unexpected clipboard read") } == unsupported)
+precondition(untouched.render(clipboard: { fatalError("Unexpected clipboard read") }) == unsupported)
 print("Clipboard snapshot, literal text, empty/non-text removal and snapshot before copy passed")
 
 let modifiers = Snippet(id: UUID(), name: "Format fixture", keyword: "fmt", body: "{clipboard | trim | uppercase} / {clipboard|trim|lowercase|percent-encode} / {clipboard | trim | json-stringify | raw}")
@@ -132,3 +132,47 @@ precondition(modifiers.copy(to: board) && board.string(forType: .string) == expe
 board.clearContents()
 precondition(modifiers.copy(to: board) && board.string(forType: .string) == " /  / ")
 print("Clipboard text modifiers, chaining, Unicode encoding and copy invocation passed")
+
+let historyArchive = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? FileManager.default.removeItem(at: historyArchive) }
+let history = ClipboardHistory(board: board, archive: historyArchive, defaults: defaults, foreground: { "example.fixture" })
+let offsetSnippet = Snippet(id: UUID(), name: "History fixture", keyword: "!h", body: "{clipboard} / {clipboard offset=0} / {clipboard offset=1 | uppercase} / {clipboard offset=2} / {clipboard offset=3}")
+history.setRecording(true)
+for value in ["old pin", "previous"] {
+    board.clearContents()
+    board.setString(value, forType: .string)
+    history.capture()
+}
+try history.togglePin(history.entries.last!.id)
+board.clearContents()
+board.setString("pending", forType: .string)
+var snapshots = 0
+precondition(offsetSnippet.copy(to: board, history: {
+    snapshots += 1
+    return history.snippetHistory()
+}))
+precondition(board.string(forType: .string) == "pending / pending / PREVIOUS / old pin / " && snapshots == 1)
+board.clearContents()
+board.setString("file:///tmp/history-fixture", forType: .fileURL)
+let snapshot = history.snippetHistory()
+precondition(snapshot(0) == nil && snapshot(1) == "pending")
+board.clearContents()
+board.setString("previous", forType: .string)
+let reordered = history.snippetHistory()
+precondition(reordered(0) == "previous" && reordered(1) == nil && reordered(2) == "pending")
+precondition(snapshot(1) == "pending")
+let concealed = NSPasteboardItem()
+concealed.setString("excluded fixture", forType: .string)
+concealed.setString("", forType: .init("org.nspasteboard.ConcealedType"))
+board.clearContents()
+board.writeObjects([concealed])
+precondition(history.snippetHistory()(0) == "previous")
+board.clearContents()
+board.setString("previous", forType: .string)
+history.setRecording(false)
+precondition(offsetSnippet.copy(to: board, history: history.snippetHistory))
+precondition(board.string(forType: .string) == "previous /  /  /  / ")
+for invalid in ["{date offset=1}", "{clipboard offset=+1d}", "{clipboard offset=1 offset=2}", "{clipboard offset=-1}"] {
+    precondition(expanded(invalid) == invalid)
+}
+print("Offsets use chronological captured entries across pins, non-text and recopies, with one snapshot and recording opt-in")
