@@ -10,6 +10,8 @@ if #available(macOS 14, *) {
     precondition(ScheduleAccess.resolve(.fullAccess, enabled: true) == .available)
 }
 let meet = URL(string: "https://meet.google.com/abc-defg-hij")!
+let jitsi = URL(string: "https://meet.jit.si/FixtureRoom#config.startWithAudioMuted=true")!
+precondition(ScheduleEvent.meetingURL(url: nil, location: jitsi.absoluteString, notes: nil) == jitsi)
 let zoom = URL(string: "https://sample.zoom.us/j/1234567")!
 precondition(ScheduleEvent.meetingURL(url: nil, location: nil, notes: "Join the fixture at " + meet.absoluteString) == meet)
 precondition(ScheduleEvent.meetingURL(url: zoom, location: meet.absoluteString, notes: nil) == zoom)
