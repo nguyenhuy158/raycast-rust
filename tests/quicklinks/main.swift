@@ -94,3 +94,6 @@ for invalid in [#"{date format="yyyy" locale="fr-FR"}"#, #"{time locale="xx-Unkn
     precondition(QuicklinkTemplate("https://example.com/" + invalid)?.destination([], at: atMidnight, timeZone: utc) == nil)
 }
 precondition(QuicklinkTemplate("https://{date}.example.com/path") == nil)
+let westernZone = TimeZone(secondsFromGMT: -8 * 3600)!
+let localDay = QuicklinkTemplate(#"https://example.com/{date format="yyyy-MM-dd"}/{time format="HH-mm"}"#)!
+precondition(localDay.destination([], at: atMidnight, timeZone: westernZone)?.path == "/2024-02-28/16-15")
