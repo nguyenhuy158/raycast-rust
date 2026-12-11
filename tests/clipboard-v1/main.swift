@@ -56,3 +56,30 @@ let emptyBackup = try FileManager.default.contentsOfDirectory(at: emptyBackupDir
 let baseline = try PropertyListDecoder().decode([ClipboardEntry].self, from: Data(contentsOf: emptyBackup))
 precondition(initial == 2 && baseline.isEmpty && emptyBackup.lastPathComponent.hasSuffix(".empty.plist"))
 print("V1 verified text, pin merge, Unicode, stale preview exclusion, private backup, retry and relaunch passed")
+var revealed: [Int] = []
+var available = 3
+func locateFixture(_ index: Int, growth: Int) -> Bool {
+    var attempts = 2
+    return V1ClipboardPosition.locate(index: index, count: { available }, reveal: { revealed.append($0) }, wait: {
+        attempts -= 1
+        available += growth
+        return attempts >= 0
+    })
+}
+precondition(locateFixture(2, growth: 0) && revealed.isEmpty)
+precondition(locateFixture(4, growth: 2) && revealed == [2])
+revealed = []
+precondition(!locateFixture(6, growth: 0) && revealed == [4])
+precondition(!V1ClipboardPosition.matches(["é"], ["e\u{301}"]))
+precondition(!V1ClipboardPosition.matches([], []))
+precondition(V1ClipboardPosition.matches(["Fixture A"], ["Fixture A"]))
+var settled = false
+let anchorLabels = ["Fixture anchorLabels"]
+precondition(V1ClipboardPosition.verify(expected: anchorLabels, mustSelect: true, valid: { true }, read: { (anchorLabels, settled) },
+                                       reveal: {}, wait: { settled = true; return true }))
+precondition(!V1ClipboardPosition.verify(expected: anchorLabels, mustSelect: true, valid: { true }, read: { (anchorLabels, false) },
+                                        reveal: {}, wait: { false }))
+precondition(!V1ClipboardPosition.verify(expected: anchorLabels, mustSelect: true, valid: { true }, read: { (["Moved"], true) },
+                                        reveal: {}, wait: { false }))
+precondition(!V1ClipboardPosition.verify(expected: anchorLabels, mustSelect: false, valid: { false }, read: { (anchorLabels, true) },
+                                        reveal: { preconditionFailure() }, wait: { preconditionFailure() }))

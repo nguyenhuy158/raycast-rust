@@ -71,6 +71,37 @@ struct V1ClipboardPreview {
     }
 }
 
+enum V1ClipboardPosition {
+    static func matches(_ expected: [String], _ observed: [String]) -> Bool {
+        !expected.isEmpty && expected.count == observed.count && zip(expected, observed).allSatisfy { $0.utf8.elementsEqual($1.utf8) }
+    }
+
+    static func verify(expected: [String], mustSelect: Bool, valid: () -> Bool, read: () -> (labels: [String], selected: Bool)?,
+                       reveal: () -> Void, wait: () -> Bool) -> Bool {
+        guard valid() else { return false }
+        if mustSelect { reveal() }
+        repeat {
+            guard valid(), let row = read() else { return false }
+            if matches(expected, row.labels), !mustSelect || row.selected { return valid() }
+            reveal()
+        } while wait()
+        return false
+    }
+
+    static func locate(index: Int, count: () -> Int, reveal: (Int) -> Void, wait: () -> Bool) -> Bool {
+        guard index >= 0 else { return false }
+        var previousCount = 0
+        while true {
+            let available = count()
+            if index < available { return true }
+            guard available > 0, available >= previousCount else { return false }
+            if available > previousCount { reveal(available - 1) }
+            previousCount = available
+            guard wait() else { return false }
+        }
+    }
+}
+
 final class RaycastV1Clipboard {
     enum Failure: LocalizedError {
         case permission, unavailable, busy, changed, restore, unsupported
@@ -199,51 +230,61 @@ final class RaycastV1Clipboard {
         let originalLabel = labels(originalRows[originalIndex])
         guard !originalLabel.isEmpty else { throw Failure.unsupported }
         let result = Result { try collect(window, list: list, info: info, previous: previous) }
-        if children(root, Key.windows).contains(where: { CFEqual($0, window) }) {
-            let after = children(list, Key.rows)
-            guard after.indices.contains(originalIndex), select(after[originalIndex], in: list) else { throw Failure.restore }
-            let verified = children(list, Key.rows)
-            guard verified.indices.contains(originalIndex), labels(verified[originalIndex]) == originalLabel,
-                  children(list, Key.selected).first.map({ CFEqual($0, verified[originalIndex]) }) == true else { throw Failure.restore }
-        } else { throw Failure.changed }
+        guard verifyPosition(originalIndex, expected: originalLabel, list: list, readLabels: labels,
+                             mustSelect: true, valid: { self.owns(window) }) else { throw Failure.restore }
         return try result.get()
     }
 
-    private func seek(_ cursor: V1ClipboardPreview.Cursor, in list: AXUIElement) throws {
-        var rows = children(list, Key.rows)
-        var visited = 0
-        while rows.count <= cursor.next {
-            guard NSPasteboard.general.changeCount == cursor.version, NSWorkspace.shared.frontmostApplication == app,
-                  visited < rows.count else { throw Failure.changed }
-            for row in rows.dropFirst(visited) {
-                _ = select(row, in: list)
-                _ = children(row).flatMap { children($0) }
-            }
-            visited = rows.count - 1
-            let count = rows.count
-            let deadline = Date().addingTimeInterval(Self.openTimeout)
-            repeat {
-                Thread.sleep(forTimeInterval: Self.settleInterval)
-                rows = children(list, Key.rows)
-            } while rows.count == count && Date() < deadline
-            guard rows.count > count else { throw Failure.changed }
+    private func owns(_ window: AXUIElement) -> Bool {
+        NSWorkspace.shared.frontmostApplication == app && children(root, Key.windows).contains { CFEqual($0, window) }
+    }
+
+    private func rowLabels(_ row: AXUIElement) -> [String] {
+        children(row).flatMap { children($0) }.filter { role($0) == Self.staticTextRole }.compactMap { attribute($0, Key.value) as? String }
+    }
+
+    private func verifyPosition(_ index: Int, expected: [String], list: AXUIElement, readLabels: (AXUIElement) -> [String],
+                                mustSelect: Bool, valid: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(Self.openTimeout)
+        func wait() -> Bool {
+            guard valid(), Date() < deadline else { return false }
+            Thread.sleep(forTimeInterval: Self.settleInterval)
+            return valid()
         }
-        guard cursor.next > 0, cursor.next <= rows.count else { throw Failure.changed }
-        for row in rows[visited..<cursor.next] {
-            _ = select(row, in: list)
-            _ = children(row).flatMap { children($0) }
+        func reveal(_ index: Int) {
+            guard valid() else { return }
+            let rows = children(list, Key.rows)
+            if rows.indices.contains(index) { _ = select(rows[index], in: list) }
         }
-        Thread.sleep(forTimeInterval: Self.settleInterval)
-        let hydrated = children(list, Key.rows)
-        guard hydrated.count >= cursor.next, labels(hydrated[cursor.next - 1]) == cursor.label else { throw Failure.changed }
+        guard valid(), V1ClipboardPosition.locate(index: index, count: { children(list, Key.rows).count }, reveal: reveal, wait: wait) else { return false }
+        return V1ClipboardPosition.verify(expected: expected, mustSelect: mustSelect, valid: valid, read: {
+            let rows = self.children(list, Key.rows)
+            guard rows.indices.contains(index) else { return nil }
+            let row = rows[index]
+            let selected = self.children(list, Key.selected)
+            return (readLabels(row), selected.count == 1 && CFEqual(selected[0], row))
+        }, reveal: { reveal(index) }, wait: wait)
     }
 
     private func collect(_ window: AXUIElement, list: AXUIElement, info: AXUIElement, previous: V1ClipboardPreview?) throws -> V1ClipboardPreview {
         let version = NSPasteboard.general.changeCount
         let cursor = previous?.cursor
+        let ownsSource = { self.owns(window) && NSPasteboard.general.changeCount == version }
         if let cursor {
             guard cursor.version == version else { throw Failure.changed }
-            try seek(cursor, in: list)
+            guard cursor.next > 0, verifyPosition(cursor.next - 1, expected: cursor.label, list: list, readLabels: rowLabels,
+                    mustSelect: false, valid: ownsSource) else { throw Failure.changed }
+        }
+        if let cursor, let previous, children(list, Key.rows).count == cursor.next {
+            let end = Date().addingTimeInterval(Self.openTimeout)
+            let rows = children(list, Key.rows)
+            guard ownsSource(), rows.indices.contains(cursor.next - 1) else { throw Failure.changed }
+            _ = select(rows[cursor.next - 1], in: list)
+            while children(list, Key.rows).count == cursor.next {
+                guard ownsSource() else { throw Failure.changed }
+                if Date() >= end { return previous }
+                Thread.sleep(forTimeInterval: Self.settleInterval)
+            }
         }
         let deadline = Date().addingTimeInterval(Self.scanTimeout)
         var preview = previous ?? V1ClipboardPreview()
@@ -259,14 +300,16 @@ final class RaycastV1Clipboard {
             if start > 0 {
                 guard rows.count >= start else { throw Failure.changed }
                 let anchor = rows[start - 1]
-                if labels(anchor) != anchorLabels {
-                    _ = select(anchor, in: list)
-                    Thread.sleep(forTimeInterval: Self.settleInterval)
-                    guard labels(anchor) == anchorLabels else { preview.limited = true; return preview }
+                if !V1ClipboardPosition.matches(anchorLabels, rowLabels(anchor)) {
+                    guard verifyPosition(start - 1, expected: anchorLabels, list: list, readLabels: rowLabels,
+                                         mustSelect: false, valid: ownsSource) else { throw Failure.changed }
                 }
             }
             var lastLoaded: Int?
-            if start == rows.count { return preview }
+            if start == rows.count {
+                guard owns(window), NSPasteboard.general.changeCount == version else { throw Failure.changed }
+                return preview
+            }
             for index in start..<rows.count {
                 guard NSPasteboard.general.changeCount == version, NSWorkspace.shared.frontmostApplication == app else { throw Failure.changed }
                 guard index < Self.rowLimit, bytes < Self.byteLimit else { preview.limited = true; return preview }
