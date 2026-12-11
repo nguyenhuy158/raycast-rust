@@ -45,7 +45,7 @@ The 13 features below follow the [Raycast homepage footer](https://www.raycast.c
 - [x] Invoke the panel with Control–Option–Space.
 - [x] Search installed applications by name or ordered letters.
 - [x] Show application icons, move selection with the arrow keys and launch with Return.
-- [x] Scroll launcher and Clipboard History section headings with their rows. Wheel scrolling preserves keyboard selection. Clipboard updates retain the visible entry and reading position.
+- [x] Scroll launcher and Clipboard History section headings with their rows. Command–Up/Down jumps between sections and Option–Up/Down moves by one page of results. Wheel scrolling preserves keyboard selection. Clipboard updates retain the visible entry and reading position.
 - [x] Click another application to hide the launcher. Reopening from the shortcut resumes the prior screen, query and selection.
 - [x] Dismiss with Escape and reopen.
 
