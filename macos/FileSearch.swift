@@ -59,29 +59,45 @@ final class FileSearch {
     private static let candidateLimit = 400
     private static let debounce: DispatchTimeInterval = .milliseconds(100)
     private let recentQueue = DispatchQueue(label: "io.github.nguyenhuy158.raycast-rust.recent-files", qos: .userInitiated)
-    private let scopes: [URL]
+    private static let scopeKey = "fileSearchFolders"
+    let defaultScopes: [URL]
+    var scopes: [URL] {
+        defaults.stringArray(forKey: Self.scopeKey)?.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? defaultScopes
+    }
+
+    func setScopes(_ folders: [URL]) {
+        var seen = Set<String>()
+        let paths = folders.filter(\.isFileURL).map { $0.standardizedFileURL.path }.filter { seen.insert($0).inserted }
+        cancel()
+        defaults.set(paths, forKey: Self.scopeKey)
+    }
+
+    func resetScopes() {
+        cancel()
+        defaults.removeObject(forKey: Self.scopeKey)
+    }
     private var pending: DispatchWorkItem?
     private var query: NSMetadataQuery?
     private var observer: NSObjectProtocol?
 
     init(scopes: [URL] = [FileManager.default.homeDirectoryForCurrentUser, URL(fileURLWithPath: "/Applications")], defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.scopes = scopes
+        self.defaultScopes = scopes
     }
 
     private var opened: [String: Date] {
         defaults.dictionary(forKey: Self.recentKey) as? [String: Date] ?? [:]
     }
 
-    private func visible(_ url: URL) -> Bool {
-        !url.pathComponents.contains { $0.hasPrefix(".") } && scopes.contains {
+    private func visible(_ url: URL, in folders: [URL]) -> Bool {
+        !url.pathComponents.contains { $0.hasPrefix(".") } && folders.contains {
             url.pathComponents.starts(with: $0.standardizedFileURL.pathComponents)
         }
     }
 
     func recordOpen(_ url: URL, at date: Date = Date()) {
         let url = url.standardizedFileURL
-        guard visible(url), FoundFile(recentURL: url, date: date) != nil else { return }
+        guard visible(url, in: scopes), FoundFile(recentURL: url, date: date) != nil else { return }
         var dates = opened
         dates[url.path] = date
         let latest = dates.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(Self.recentLimit)
@@ -89,14 +105,15 @@ final class FileSearch {
     }
 
     func recents(_ indexed: [FoundFile], opened: [String: Date]) -> [FoundFile] {
+        let folders = scopes
         var files = [URL: FoundFile]()
         for (path, date) in opened {
             let url = URL(fileURLWithPath: path).standardizedFileURL
-            if visible(url) { files[url] = FoundFile(recentURL: url, date: date) }
+            if visible(url, in: folders) { files[url] = FoundFile(recentURL: url, date: date) }
         }
         for item in indexed {
             let url = item.url.standardizedFileURL
-            guard visible(url), let date = item.lastUsed, date > (files[url]?.lastUsed ?? .distantPast),
+            guard visible(url, in: folders), let date = item.lastUsed, date > (files[url]?.lastUsed ?? .distantPast),
                   let current = FoundFile(recentURL: url, date: date) else { continue }
             files[url] = current
         }
@@ -132,8 +149,10 @@ final class FileSearch {
         cancel()
         let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let recent = term.isEmpty
+        let folders = scopes
+        guard !folders.isEmpty else { completion([], "Choose a search folder in Settings."); return }
         let request = NSMetadataQuery()
-        request.searchScopes = scopes
+        request.searchScopes = folders
         if recent {
             request.predicate = NSPredicate(format: "%K > %@ AND %K == %@", kMDItemLastUsedDate as String, Date.distantPast as NSDate, kMDItemContentTypeTree as String, UTType.data.identifier)
             request.sortDescriptors = [NSSortDescriptor(key: kMDItemLastUsedDate as String, ascending: false)]

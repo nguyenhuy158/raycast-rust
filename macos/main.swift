@@ -463,7 +463,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     @objc private func showSettings() {
         if settings == nil {
-            settings = LauncherSettings(binding: launcherShortcut, commandKeys: commandKeys, history: history, sequence: sequence, focusStore: focusStore) { [weak self] in
+            settings = LauncherSettings(binding: launcherShortcut, commandKeys: commandKeys, history: history, sequence: sequence, focusStore: focusStore, fileSearch: fileSearch) { [weak self] in
                 self?.focus.refreshSnooze()
                 self?.shortcutHint = nil
                 self?.refresh()
