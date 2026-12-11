@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 const MAX_EXPRESSION: usize = 256;
 const CURRENCY_CODE_LEN: usize = 3;
 const CALCULATION_OPERATORS: &str = "+-*/%^()";
@@ -126,13 +128,40 @@ fn compact_number(result: f64) -> Option<String> {
 
 const CONVERSION_KEYWORDS: [&str; 2] = [" to ", " in "];
 const UNIT_SYMBOLS: &str = "°µμ²³ ";
-const CONVERSION_BUDGET: std::time::Duration = std::time::Duration::from_millis(12);
+const CONVERSION_CPU_BUDGET: Duration = Duration::from_millis(12);
+const CONVERSION_WALL_LIMIT: Duration = Duration::from_millis(100);
 
-struct ConversionDeadline(std::time::Instant);
+struct ConversionDeadline {
+    wall_start: Instant,
+    cpu_start: Option<Duration>,
+}
+
+impl ConversionDeadline {
+    fn start() -> Self {
+        Self {
+            wall_start: Instant::now(),
+            cpu_start: Self::thread_cpu_time(),
+        }
+    }
+
+    fn thread_cpu_time() -> Option<Duration> {
+        cpu_time::ThreadTime::try_now()
+            .ok()
+            .map(|time| time.as_duration())
+    }
+}
 
 impl fend_core::Interrupt for ConversionDeadline {
     fn should_interrupt(&self) -> bool {
-        self.0.elapsed() >= CONVERSION_BUDGET
+        let wall = self.wall_start.elapsed();
+        if wall < CONVERSION_CPU_BUDGET {
+            return false;
+        }
+        wall >= CONVERSION_WALL_LIMIT
+            || self
+                .cpu_start
+                .and_then(|start| Self::thread_cpu_time()?.checked_sub(start))
+                .is_none_or(|cpu| cpu >= CONVERSION_CPU_BUDGET)
     }
 }
 
@@ -198,7 +227,7 @@ fn conversion(expression: String, source: &str, destination: &str) -> Option<Uni
     let result = fend_core::evaluate_with_interrupt(
         &expression.replace('·', "*"),
         &mut fend_core::Context::new(),
-        &ConversionDeadline(std::time::Instant::now()),
+        &ConversionDeadline::start(),
     )
     .ok()?;
     Some(UnitConversion {
@@ -256,6 +285,38 @@ pub fn convert_units(input: String) -> Option<UnitConversion> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suspended_conversion_keeps_its_cpu_budget_and_respects_wall_limit() {
+        use fend_core::Interrupt;
+
+        let mut deadline = ConversionDeadline::start();
+        deadline.wall_start -= CONVERSION_CPU_BUDGET;
+        let result = fend_core::evaluate_with_interrupt(
+            "5 N to kg*m/s^2",
+            &mut fend_core::Context::new(),
+            &deadline,
+        )
+        .unwrap();
+        assert_eq!(result.get_main_result(), "5 kg m / s^2");
+        deadline.cpu_start = None;
+        assert!(deadline.should_interrupt());
+        let mut expired = ConversionDeadline::start();
+        expired.wall_start -= CONVERSION_WALL_LIMIT;
+        assert!(expired.should_interrupt());
+    }
+
+    #[test]
+    fn active_conversion_exhausts_its_cpu_budget() {
+        use fend_core::Interrupt;
+
+        let deadline = ConversionDeadline::start();
+        let cpu_start = deadline.cpu_start.unwrap();
+        while ConversionDeadline::thread_cpu_time().unwrap() - cpu_start < CONVERSION_CPU_BUDGET {
+            std::hint::spin_loop();
+        }
+        assert!(deadline.should_interrupt());
+    }
 
     #[test]
     fn physical_and_affine_unit_conversions() {
