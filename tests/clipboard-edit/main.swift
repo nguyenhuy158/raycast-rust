@@ -17,8 +17,10 @@ let group = try ClipboardEntry(importedItems: [first, second], pinned: true, cre
 let sibling = try ClipboardEntry(importedTexts: ["Other"], pinned: false, createdAt: date)
 let imported = try history.mergeImported([group, sibling])
 precondition(imported == 2)
+precondition(history.results(matching: "draft", kind: nil).map(\.id) == [group.id])
 try history.rename(group.id, to: "Local name")
 try history.editContent(group, texts: ["Heading", "New body\nsecond line"])
+precondition(history.results(matching: "draft", kind: nil).isEmpty)
 let edited = history.entries.first { $0.id == group.id }!
 precondition(edited.pinned && edited.displayName == "Local name" && edited.importedCreatedAt == date)
 precondition(edited.items == [first,[text: Data("New body\nsecond line".utf8)]])

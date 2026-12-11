@@ -167,9 +167,9 @@ struct ClipboardEntry: Codable, Equatable {
         guard filter == nil || kind == filter else { return false }
         return query.isEmpty || label.localizedCaseInsensitiveContains(query)
             || customName?.localizedCaseInsensitiveContains(query) == true
-            || (contentRevision != nil && items.dropFirst().contains { item in
+            || items.dropFirst().contains { item in
                 item[NSPasteboard.PasteboardType.string.rawValue].flatMap { String(data: $0, encoding: .utf8) }?.localizedCaseInsensitiveContains(query) == true
-            })
+            }
             || (!recognizedText.isEmpty && recognizedText.localizedCaseInsensitiveContains(query))
     }
 
