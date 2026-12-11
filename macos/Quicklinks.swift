@@ -155,20 +155,26 @@ enum QuicklinkChange {
 }
 
 struct QuicklinkTemplate {
-    private static let argument = try! NSRegularExpression(pattern: #"[{]argument(?: name="(?<name>[^"{}]+)")?(?<modifiers>\#(PlaceholderModifier.chainPattern))[}]|[{]query[}]"#)
+    private static let placeholderPattern = try! NSRegularExpression(pattern: #"[{](?:argument(?: name="(?<name>[^"{}]+)")?|(?<clipboard>clipboard))(?<modifiers>\#(PlaceholderModifier.chainPattern))[}]|[{]query[}]"#)
     private static let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_~.")
     private static let maximumArguments = 3
     private static let schemeSeparator = "://"
     private static let allowedSchemes: Set<String> = ["http", "https", "spotify", "slack", "shortcuts"]
     private static let legacyName = "query"
     private let parts: [String]
-    private enum Field: String { case name, modifiers }
+    private enum Field: String { case name, clipboard, modifiers }
+    private enum Source { case argument(Int), clipboard }
     private struct Substitution {
-        let slot: Int
+        let source: Source
         let modifiers: [PlaceholderModifier]
 
         func render(_ input: String) -> String? {
-            guard !input.isEmpty else { return nil }
+            if input.isEmpty {
+                switch source {
+                case .clipboard: return ""
+                case .argument: return nil
+                }
+            }
             var value = input
             for modifier in modifiers {
                 guard let result = modifier.apply(to: value) else { return nil }
@@ -200,7 +206,7 @@ struct QuicklinkTemplate {
         var labels: [String] = []
         var named: [String: Int] = [:]
         var cursor = 0
-        for match in Self.argument.matches(in: target, range: NSRange(location: 0, length: source.length)) {
+        for match in Self.placeholderPattern.matches(in: target, range: NSRange(location: 0, length: source.length)) {
             pieces.append(source.substring(with: NSRange(location: cursor, length: match.range.location - cursor)))
             let name = match.range(withName: Field.name.rawValue).location != NSNotFound ? source.substring(with: match.range(withName: Field.name.rawValue))
                 : (source.substring(with: match.range) == Quicklink.placeholder ? Self.legacyName : nil)
@@ -208,16 +214,19 @@ struct QuicklinkTemplate {
             let modifiers = range.location == NSNotFound ? [] : source.substring(with: range).split(separator: PlaceholderModifier.separator).compactMap {
                 PlaceholderModifier(rawValue: $0.trimmingCharacters(in: .whitespaces))
             }
-            let slot: Int
-            if let name, let existing = named[name] {
-                slot = existing
+            let input: Source
+            if match.range(withName: Field.clipboard.rawValue).location != NSNotFound {
+                input = .clipboard
+            } else if let name, let existing = named[name] {
+                input = .argument(existing)
             } else {
                 guard labels.count < Self.maximumArguments else { return nil }
-                slot = labels.count
+                let slot = labels.count
                 if let name { named[name] = slot }
                 labels.append(name ?? "Argument " + String(slot + 1))
+                input = .argument(slot)
             }
-            positions.append(Substitution(slot: slot, modifiers: modifiers))
+            positions.append(Substitution(source: input, modifiers: modifiers))
             cursor = NSMaxRange(match.range)
         }
         pieces.append(source.substring(from: cursor))
@@ -227,12 +236,18 @@ struct QuicklinkTemplate {
         parts = pieces
     }
 
-    func destination(_ values: [String]) -> URL? {
+    func destination(_ values: [String], clipboard: () -> String? = { nil }) -> URL? {
         guard values.count == fields.count else { return nil }
         if let path { return URL(fileURLWithPath: path) }
+        lazy var copiedText = clipboard() ?? ""
         var result = parts[0]
         for (index, substitution) in slots.enumerated() {
-            guard let encoded = substitution.render(values[substitution.slot]) else { return nil }
+            let value: String
+            switch substitution.source {
+            case let .argument(slot): value = values[slot]
+            case .clipboard: value = copiedText
+            }
+            guard let encoded = substitution.render(value) else { return nil }
             result += encoded + parts[index + 1]
         }
         guard let url = URL(string: result), let scheme = url.scheme?.lowercased(), Self.allowedSchemes.contains(scheme),
