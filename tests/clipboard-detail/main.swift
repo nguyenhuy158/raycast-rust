@@ -9,14 +9,16 @@ let image = descendants(detail).compactMap { $0 as? NSImageView }.first!
 var entry = try ClipboardEntry(importedTexts: ["#FF6363"], pinned: true, createdAt: "2024-03-04T01:02:03.123Z")
 detail.show(entry)
 precondition(fields.contains { $0.stringValue == "#FF6363" })
-precondition(!metadata.row(at: 1).isHidden && !metadata.row(at: 2).isHidden)
+precondition(!metadata.row(at: 2).isHidden && !metadata.row(at: 3).isHidden)
+precondition(metadata.row(at: 0).isHidden)
+entry.sourceApplicationName = "TextEdit"
 entry.pinned = false
 detail.show(entry)
-precondition(metadata.row(at: 2).isHidden)
+precondition(metadata.row(at: 3).isHidden && !metadata.row(at: 0).isHidden)
 let blankDate = try ClipboardEntry(importedTexts: ["Hello", "World"], pinned: false, createdAt: "")
 detail.show(blankDate)
 precondition(fields.contains { $0.stringValue == "Hello\nWorld" })
-precondition(metadata.row(at: 1).isHidden)
+precondition(metadata.row(at: 2).isHidden)
 let icon = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)!
 let item = NSPasteboardItem()
 item.setData(icon.tiffRepresentation!, forType: .tiff)
