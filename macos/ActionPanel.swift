@@ -39,6 +39,9 @@ final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
     private static let inset: CGFloat = 8
     private static let rowHeight: CGFloat = 40
     private static let searchHeight: CGFloat = 38
+    private static let shadowRadius: CGFloat = 12
+    private static let shadowOffset = NSSize(width: 0, height: -3)
+    private static let shadowOpacity: CGFloat = 0.24
     private static let visibleRows = 8
     private static let keySpacing: CGFloat = 2
     private static let returnKey = "↵"
@@ -48,6 +51,7 @@ final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
     private let box = NSBox()
     private let search = NSTextField()
     private let table = NSTableView()
+    private let scroll = NSScrollView()
     private var listHeight: NSLayoutConstraint?
     private let empty = NSTextField(labelWithString: "No matching actions")
     private var results: [NSMenuItem] = []
@@ -58,7 +62,7 @@ final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         super.init(frame: container.bounds)
         autoresizingMask = [.width, .height]
         let heading = NSTextField(labelWithString: title)
-        heading.font = .preferredFont(forTextStyle: .caption1)
+        heading.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         heading.textColor = .secondaryLabelColor
         heading.lineBreakMode = .byTruncatingTail
         search.placeholderString = "Search for actions…"
@@ -67,8 +71,7 @@ final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         search.focusRingType = .none
         search.drawsBackground = false
         search.delegate = self
-        let scroll = NSScrollView()
-        scroll.hasVerticalScroller = true
+        scroll.scrollerStyle = .overlay
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.documentView = table
@@ -78,7 +81,8 @@ final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         table.headerView = nil
         table.rowHeight = Self.rowHeight
-        table.style = .inset
+        table.style = .plain
+        table.intercellSpacing = .zero
         table.backgroundColor = .clear
         table.setAccessibilityLabel("Available actions")
         table.dataSource = self
@@ -92,7 +96,13 @@ final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         box.titlePosition = .noTitle
         box.contentViewMargins = .zero
         box.cornerRadius = Self.inset
-        box.fillColor = .controlBackgroundColor
+        box.fillColor = .windowBackgroundColor
+        box.wantsLayer = true
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(Self.shadowOpacity)
+        shadow.shadowBlurRadius = Self.shadowRadius
+        shadow.shadowOffset = Self.shadowOffset
+        box.shadow = shadow
         box.borderColor = .separatorColor
         box.borderWidth = 1
         addSubview(box)
@@ -110,11 +120,11 @@ final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
             box.widthAnchor.constraint(equalToConstant: Self.width),
             heading.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Self.inset * 2),
             heading.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Self.inset),
-            heading.topAnchor.constraint(equalTo: content.topAnchor, constant: Self.inset),
+            heading.topAnchor.constraint(equalTo: content.topAnchor, constant: Self.inset * 2),
             scroll.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: Self.inset),
             height,
-            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            divider.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: Self.inset / 2),
+            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Self.inset), scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Self.inset),
+            divider.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: Self.inset * 1.5),
             divider.leadingAnchor.constraint(equalTo: content.leadingAnchor), divider.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             search.leadingAnchor.constraint(equalTo: heading.leadingAnchor), search.trailingAnchor.constraint(equalTo: heading.trailingAnchor),
             search.centerYAnchor.constraint(equalTo: content.bottomAnchor, constant: -Self.searchHeight / 2),
@@ -139,6 +149,7 @@ final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         results = searchActions(titles: items.map(\.title), query: search.stringValue).map { items[Int($0)] }
         let rows = min(max(1, results.count), Self.visibleRows)
         listHeight?.constant = CGFloat(rows) * (Self.rowHeight + table.intercellSpacing.height)
+        scroll.hasVerticalScroller = results.count > Self.visibleRows
         table.reloadData()
         empty.isHidden = !results.isEmpty
         if !results.isEmpty { select(0) }
