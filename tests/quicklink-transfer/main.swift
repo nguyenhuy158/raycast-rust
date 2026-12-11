@@ -33,8 +33,14 @@ try QuicklinkTransfer.export([legacy], to: file)
 let portable = try QuicklinkTransfer.decode(Data(contentsOf: file))
 precondition(QuicklinkTemplate(portable[0].target)!.fields.count == 1 && !portable[0].target.contains("{query}"))
 precondition(QuicklinkTransfer.merge(portable, existing: [legacy], builtIns: []).duplicates == 1)
+let clipboardTemplate = #"https://example.org/search?q={clipboard | trim | uppercase}"#
+let importedClipboard = try QuicklinkTransfer.decode(Data(#"[{"name":"Clipboard","link":"https://example.org/search?q={clipboard | trim | uppercase}"}]"#.utf8))
+precondition(importedClipboard.first?.target == clipboardTemplate)
+try QuicklinkTransfer.export(importedClipboard, to: file)
+let exportedClipboard = try QuicklinkTransfer.decode(Data(contentsOf: file))
+precondition(exportedClipboard.first?.target == clipboardTemplate)
 for invalid in [
-    #"[{"name":"Valid","link":"https://example.org"},{"name":"Invalid","link":"https://example.org/{clipboard}"}]"#,
+    #"[{"name":"Valid","link":"https://example.org"},{"name":"Invalid","link":"https://example.org/{unsupported}"}]"#,
     #"[{"name":"Invalid","link":"https://{argument}/"}]"#, #"[{"name":"Missing link"}]"#, #"[{"name":"Extra","link":"https://example.org","unknown":true}]"#,
     #"[{"name":"Unsupported file template","link":"~/Downloads/{argument}"}]"#, #"{"name":"Not an array"}"#
 ] {
