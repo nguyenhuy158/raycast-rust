@@ -13,7 +13,7 @@ private final class ActionRow: NSTableRowView {
     }
 }
 
-private final class ActionKeycap: NSTextField {
+final class ActionKeycap: NSTextField {
     private static let size = NSSize(width: 24, height: 21)
     private static let padding: CGFloat = 4
     private static let radius: CGFloat = 4
