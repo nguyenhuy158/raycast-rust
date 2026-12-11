@@ -56,6 +56,11 @@ precondition(london.answer == "09:00" && london.detail.contains("8"))
 precondition(london.copy(to: board) && board.string(forType: .string) == "09:00")
 let tomorrow = CalculatorAnswer.timeZone("11pm ldn in tokyo", now: winter, local: utc, locale: Locale(identifier: "en_US"))!
 precondition(tomorrow.answer == "08:00" && tomorrow.detail.contains("Dec 12"))
+let count = CalculatorAnswer.calendarDays("days until 31 Mar", now: winter, local: utc)!
+precondition(count.answer == "110 days" && count.detail == "2027-03-31")
+precondition(count.copy(to: board) && board.string(forType: .string) == "110 days")
+let december30 = ISO8601DateFormatter().date(from: "2026-12-30T12:00:00Z")!
+precondition(CalculatorAnswer.calendarDays("workdays left in this month", now: december30, local: utc)?.answer == "1 workday")
 RatesFixture.offline = true
 let reopened = CurrencyCalculator(defaults: prefs, session: session)
 precondition(reopened.evaluate(query) {}.answer?.answer == result.answer && RatesFixture.requests == 1)

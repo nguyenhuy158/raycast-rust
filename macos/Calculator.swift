@@ -58,6 +58,15 @@ struct CalculatorAnswer {
         "°C": UnitTemperature.celsius, "°F": UnitTemperature.fahrenheit, "K": UnitTemperature.kelvin
     ]
 
+    static func calendarDays(_ query: String, now: Date = Date(), local: TimeZone = .current) -> Self? {
+        guard let first = query.first(where: { !$0.isWhitespace }), "dDwW".contains(first) else { return nil }
+        let seconds = Int64(now.timeIntervalSince1970.rounded(.down))
+        guard let result = calculateCalendarDays(input: query, nowSeconds: seconds, localOffset: Int32(local.secondsFromGMT(for: now))) else { return nil }
+        let unit = result.weekdays ? "workday" : "day"
+        let answer = String(result.count) + " " + unit + (abs(result.count) == 1 ? "" : "s")
+        return Self(expression: query, answer: answer, operation: "Calendar", detail: result.target)
+    }
+
     static func timeZone(_ query: String, now: Date = Date(), local: TimeZone = .current, locale: Locale = .current) -> Self? {
         guard let result = calculateTimeZone(input: query, nowSeconds: Int64(now.timeIntervalSince1970.rounded(.down)), localZone: local.identifier) else { return nil }
         let date = Date(timeIntervalSince1970: TimeInterval(result.instant))
