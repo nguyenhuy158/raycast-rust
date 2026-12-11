@@ -185,3 +185,13 @@ for timestamp in ["2024-01-02T03:04:05Z", "2024-01-02T03:04:05.001Z", "2024-01-0
     precondition(entry.importedCreatedAt == timestamp)
 }
 print("Canonical and legacy timestamps preserve recorded dates and raw import keys")
+
+
+let preferenceSuite = UUID().uuidString
+let preferences = UserDefaults(suiteName: preferenceSuite)!
+defer { preferences.removePersistentDomain(forName: preferenceSuite) }
+let preferencesHistory = ClipboardHistory(board: board, archive: archive, defaults: preferences)
+precondition(preferencesHistory.primaryAction == .paste && preferencesHistory.primaryAction.alternate == .copy)
+preferencesHistory.primaryAction = .copy
+let reopened = ClipboardHistory(board: board, archive: archive, defaults: preferences)
+precondition(reopened.primaryAction == .copy && reopened.primaryAction.alternate == .paste)

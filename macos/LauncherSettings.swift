@@ -10,12 +10,13 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private static let invalidHint = "Include Control, Option or Command, or press a function key."
     private static let inset: CGFloat = 22
     private static let spacing: CGFloat = 12
-    private static let size = NSSize(width: 490, height: 460)
+    private static let size = NSSize(width: 490, height: 500)
     private let focusStore: FocusStore
     private let focusSnooze = NSPopUpButton()
     private let history: ClipboardHistory
     private let clipboardRecording = NSButton(checkboxWithTitle: "Record clipboard history", target: nil, action: nil)
     private let clipboardStatus = NSTextField(labelWithString: "")
+    private let primaryAction = NSPopUpButton()
     private let exclusions = NSPopUpButton()
     private let removeExclusion = NSButton(title: "Remove", target: nil, action: nil)
     private let sequence: ClipboardSequence
@@ -67,6 +68,13 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         let sourceHint = NSTextField(wrappingLabelWithString: "Checks the source app when supplied and the frontmost app at capture. Background copies can have no source.")
         sourceHint.textColor = .secondaryLabelColor
         sourceHint.preferredMaxLayoutWidth = Self.size.width - Self.inset * 2
+        let primaryLabel = ClipboardHistory.PrimaryAction.label
+        primaryAction.addItems(withTitles: ClipboardHistory.PrimaryAction.allCases.map(\.rawValue))
+        primaryAction.selectItem(withTitle: history.primaryAction.rawValue)
+        primaryAction.setAccessibilityLabel(primaryLabel)
+        primaryAction.target = self
+        primaryAction.action = #selector(changePrimaryAction)
+        let primaryRow = NSStackView(views: [NSTextField(labelWithString: primaryLabel), primaryAction])
         for value in ClipboardSequence.Timeout.allCases {
             timeout.addItem(withTitle: value.title)
             timeout.lastItem?.tag = value.rawValue
@@ -92,7 +100,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         let snoozeLabel = "Focus snooze duration"
         focusSnooze.setAccessibilityLabel(snoozeLabel)
         let snoozeRow = NSStackView(views: [NSTextField(labelWithString: snoozeLabel), focusSnooze])
-        let stack = NSStackView(views: [row, hint, commandRow, recordingRow, excludedLabel, excludeRow, sourceHint, timeoutRow, newline, snoozeRow])
+        let stack = NSStackView(views: [row, hint, commandRow, recordingRow, excludedLabel, excludeRow, sourceHint, primaryRow, timeoutRow, newline, snoozeRow])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = Self.spacing
@@ -113,6 +121,12 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     @objc private func changeFocusSnooze() {
         guard let duration = FocusStore.SnoozeDuration(rawValue: focusSnooze.selectedTag()) else { return }
         focusStore.snoozeDuration = duration
+        didChange()
+    }
+
+    @objc private func changePrimaryAction() {
+        guard let title = primaryAction.titleOfSelectedItem, let choice = ClipboardHistory.PrimaryAction(rawValue: title) else { return }
+        history.primaryAction = choice
         didChange()
     }
 
