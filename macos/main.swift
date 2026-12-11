@@ -452,7 +452,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             matches = []
             table.reloadData()
             clipboardTypes.isHidden = true
-            section.stringValue = QueryAction.files.rawValue
+            section.stringValue = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? FileSearch.recentTitle : QueryAction.files.rawValue
             footer.stringValue = "Searching…"
             actions.isEnabled = false
             openButton.isEnabled = false
@@ -1529,7 +1529,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if case .screenshotLatest = selectedResult { pasteLatestScreenshot(); return }
         if case .fileCommand = selectedResult { showFiles(""); return }
         if case let .file(file) = selectedResult {
-            if NSWorkspace.shared.open(file.url) { dismiss() } else { footer.stringValue = "Could not open this file" }
+            if NSWorkspace.shared.open(file.url) { fileSearch.recordOpen(file.url); dismiss() } else { footer.stringValue = "Could not open this file" }
             return
         }
         if case let .calculation(result) = selectedResult {
