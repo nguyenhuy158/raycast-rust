@@ -291,6 +291,17 @@ final class ClipboardHistory {
     private var previousForeground: String?
     private(set) var excludedApplications: [String]
     private var excludedIDs: Set<String>
+    enum PrimaryAction: String, CaseIterable {
+        case paste = "Paste to Active App"
+        case copy = "Copy to Clipboard"
+        static let label = "Clipboard Primary Action"
+        fileprivate static let preference = "clipboardPrimaryAction"
+        var alternate: Self { self == .paste ? .copy : .paste }
+    }
+    var primaryAction: PrimaryAction {
+        get { defaults.string(forKey: PrimaryAction.preference).flatMap(PrimaryAction.init(rawValue:)) ?? .paste }
+        set { defaults.set(newValue.rawValue, forKey: PrimaryAction.preference) }
+    }
     var recordingEnabled: Bool { defaults.bool(forKey: Self.recordingKey) }
     private static let entryLimit = 100
     private static let byteLimit = 64 * 1024 * 1024

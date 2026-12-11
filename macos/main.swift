@@ -875,7 +875,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .application: title = "Open Application"
         case .quicklink: title = "Open Quicklink"
         case .quickAICommand, .emojiCommand, .searchQuicklinks, .createQuicklink, .quicklinkTransfer, .notesCommand, .createNote, .createDailyNote, .searchNotes, .focusCommand, .editFocusCommand, .settingsCommand, .sequence, .clipboardCommand: title = "Open Command"
-        case .clip: title = "Paste Entry"
+        case .clip: title = history.primaryAction.rawValue
         case nil: title = browsingHistory && !history.active ? "Start Recording" : "Open"
         }
         if menuRequest != nil {
@@ -968,7 +968,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         if browsingHistory, selectedClip != nil, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
             switch key {
-            case kVK_Return, kVK_ANSI_KeypadEnter: copyEntry()
+            case kVK_Return, kVK_ANSI_KeypadEnter: alternateClipboardAction()
             case kVK_ANSI_E: renameEntry()
             case kVK_ANSI_Period: pinEntry()
             case kVK_ANSI_X: deleteEntry()
@@ -1220,7 +1220,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         } else if browsingHistory {
             var items: [(String, Selector)] = []
             if let entry = selectedClip {
-                menu.addItem(withTitle: "Paste Entry", action: #selector(openSelection), keyEquivalent: "").target = self
+                menu.addItem(withTitle: history.primaryAction.rawValue, action: #selector(openSelection), keyEquivalent: "").target = self
                 for format in entry.pasteFormats {
                     let item = menu.addItem(withTitle: format.rawValue, action: #selector(pasteFormatted(_:)), keyEquivalent: "")
                     item.target = self
@@ -1233,7 +1233,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                         item.representedObject = mode.rawValue
                     }
                 }
-                items = [("Copy Entry", #selector(copyEntry)), ("Rename Entry…", #selector(renameEntry)),
+                items = [(history.primaryAction.alternate.rawValue, #selector(alternateClipboardAction)), ("Rename Entry…", #selector(renameEntry)),
                          (entry.pinned ? "Unpin" : "Pin", #selector(pinEntry)), ("Delete Entry", #selector(deleteEntry))]
                 if entry.supportsSnippet { items.append((ClipboardEntry.saveAsSnippetTitle, #selector(saveClipAsSnippet))) }
             }
@@ -1321,7 +1321,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if browsingFiles { menu.items.first { $0.action == #selector(quickLookFile) }?.keyEquivalent = "y" }
         if browsingSchedule { menu.items.first { $0.action == #selector(joinSelectedEvent) }?.keyEquivalent = "\r" }
         if browsingHistory {
-            let keys: [Selector: String] = [#selector(copyEntry): "\r", #selector(renameEntry): "e", #selector(pinEntry): ".", #selector(deleteEntry): "x"]
+            let keys: [Selector: String] = [#selector(alternateClipboardAction): "\r", #selector(renameEntry): "e", #selector(pinEntry): ".", #selector(deleteEntry): "x"]
             for item in menu.items { if let action = item.action, let key = keys[action] { item.keyEquivalent = key } }
         }
         let cell = table.selectedRow >= 0 ? table.view(atColumn: 0, row: table.selectedRow, makeIfNecessary: true) as? NSTableCellView : nil
@@ -1557,9 +1557,17 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         do { try history.remove(entry.id) } catch { footer.stringValue = error.localizedDescription }
     }
 
-    @objc private func copyEntry() {
+    @objc private func alternateClipboardAction() {
+        performClipboardAction(history.primaryAction.alternate)
+    }
+
+    private func performClipboardAction(_ action: ClipboardHistory.PrimaryAction) {
         guard let entry = selectedClip else { return }
-        footer.stringValue = history.restore(entry) ? "Copied" : "Copy failed"
+        guard history.restore(entry) else { footer.stringValue = "Copy failed"; return }
+        switch action {
+        case .copy: footer.stringValue = "Copied"
+        case .paste: pasteIntoTarget()
+        }
     }
 
     @objc private func quickLookFile() {
@@ -1886,9 +1894,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             return
         }
         if browsingHistory {
-            guard let entry = selectedClip else { if !history.active { toggleCapture() }; return }
-            guard history.restore(entry) else { footer.stringValue = "Copy failed"; return }
-            pasteIntoTarget()
+            guard selectedClip != nil else { if !history.active { toggleCapture() }; return }
+            performClipboardAction(history.primaryAction)
             return
         }
         guard let app = application(at: table.selectedRow) else { return }
