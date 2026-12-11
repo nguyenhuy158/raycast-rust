@@ -49,6 +49,13 @@ final class FocusStore {
         defaults.data(forKey: Self.targetsKey).flatMap { try? JSONDecoder().decode(FocusTargets.self, from: $0) }
     }
 
+    func restart() -> FocusProgress? {
+        guard let session = current, let saved = startFocus(goal: session.goal, minutes: session.minutes, now: now()) else { return nil }
+        defaults.set(saved, forKey: Self.key)
+        defaults.removeObject(forKey: Self.sleepKey)
+        return current
+    }
+
     func pause(_ paused: Bool, sleeping: Bool = false) {
         guard let session = current, session.paused != paused,
               let saved = defaults.string(forKey: Self.key),
@@ -74,6 +81,7 @@ final class FocusPanel: NSObject, NSWindowDelegate {
     private static let presets = [5, 15, 25, 30, 45, 60, 90, 120]
     private static let initialMinutes = "25"
     private static let tick: TimeInterval = 1
+    private static let restartTitle = "Restart Session"
     private static let completeTitle = "Complete Session"
     private let store: FocusStore
     private let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -304,7 +312,8 @@ final class FocusPanel: NSObject, NSWindowDelegate {
         submit.title = Self.completeTitle
         submit.action = #selector(complete)
         pauseButton.title = session.paused ? "Resume Session" : "Pause Session"
-        stack.addArrangedSubview(NSStackView(views: [pauseButton, submit]))
+        let restart = NSButton(title: Self.restartTitle, target: self, action: #selector(restart))
+        stack.addArrangedSubview(NSStackView(views: [pauseButton, restart, submit]))
         let editButton = NSButton(title: FocusStore.editTitle, target: self, action: #selector(edit))
         let moveButton = NSButton(title: store.inMenuBar ? Self.detachTitle : Self.moveTitle, target: self, action: #selector(togglePlacement))
         stack.addArrangedSubview(NSStackView(views: [editButton, moveButton]))
@@ -335,7 +344,7 @@ final class FocusPanel: NSObject, NSWindowDelegate {
         menu.addItem(withTitle: session.goal, action: nil, keyEquivalent: "")
         menu.addItem(.separator())
         let actions: [(String, Selector)] = [(FocusStore.editTitle, #selector(edit)), (pauseButton.title, #selector(togglePause)),
-            (Self.detachTitle, #selector(togglePlacement)), (Self.completeTitle, #selector(complete))]
+            (Self.restartTitle, #selector(restart)), (Self.detachTitle, #selector(togglePlacement)), (Self.completeTitle, #selector(complete))]
         for (title, selector) in actions {
             menu.addItem(withTitle: title, action: selector, keyEquivalent: "").target = self
         }
@@ -346,6 +355,14 @@ final class FocusPanel: NSObject, NSWindowDelegate {
         let time = session.remainingSeconds.flatMap { formatter.string(from: TimeInterval($0)) } ?? Self.noLimit
         countdown.stringValue = session.paused ? "Paused · " + time : time
         status?.button?.title = countdown.stringValue
+    }
+
+    @objc private func restart() {
+        guard let session = store.restart() else { complete(); return }
+        editing = false
+        blockedTitle.stringValue = ""
+        display(session)
+        watch()
     }
 
     @objc private func complete() {

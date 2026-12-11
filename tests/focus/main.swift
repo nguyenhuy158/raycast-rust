@@ -67,3 +67,17 @@ precondition(restored.current?.remainingSeconds == nil)
 restored.complete()
 precondition(!store.inMenuBar && !store.edit(goal: "Expired", minutes: 1, targets: targets))
 print("Focus edits preserve elapsed time, pause, goal, targets and restored menu placement")
+
+precondition(store.restart() == nil)
+precondition(store.start(goal: "Restart fixture", minutes: 3, targets: targets))
+store.inMenuBar = true
+clock += 60
+store.pause(true, sleeping: true)
+let restarted = store.restart()
+precondition(restarted?.goal == "Restart fixture" && restarted?.remainingSeconds == 180 && restarted?.paused == false)
+clock += 10
+precondition(restored.current?.remainingSeconds == 170 && restored.inMenuBar && restored.targets?.websites == targets.websites)
+precondition(restored.restart()?.remainingSeconds == 180)
+precondition(store.edit(goal: "Unlimited restart", minutes: nil, targets: targets))
+precondition(store.restart()?.goal == "Unlimited restart" && store.current?.remainingSeconds == nil)
+print("Restart resets running and paused timers and retains targets, placement and unlimited duration")
