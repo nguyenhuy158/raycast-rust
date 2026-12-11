@@ -67,3 +67,19 @@ do {
 } catch SnippetImportError.Format {}
 precondition(library.items == reopened.items)
 print("Snippet JSON import, keyword collisions, retry, relaunch, invalid file and stale preview passed")
+
+try library.save(stamp)
+let exportRows = try library.exportSnapshot()
+try SnippetLibrary.export(exportRows, to: json)
+let raw = try JSONSerialization.jsonObject(with: Data(contentsOf: json)) as! [[String: String]]
+precondition(raw == exportRows.map { row in
+    var result = ["name": row.name, "text": row.body]
+    if !row.keyword.isEmpty { result["keyword"] = row.keyword }
+    return result
+})
+let restored = try previewSnippetFile(path: json.path, existing: [])
+precondition(restored.additions == exportRows.map(\.transfer))
+try SnippetLibrary.export([], to: json)
+let empty = try previewSnippetFile(path: json.path, existing: [])
+precondition(empty.additions.isEmpty)
+print("Snippet export JSON fields, multiline content, literal placeholders and empty round trip passed")

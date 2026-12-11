@@ -3,6 +3,8 @@ import Carbon
 
 struct Snippet: Codable, Equatable {
     static let createTitle = "Create Snippet"
+    static let exportTitle = "Export Snippets"
+    static let exportFileName = "Snippets.json"
     static let importTitle = "Import Snippets"
     static let searchTitle = "Search Snippets"
     static let dateExample = #"{date format="yyyyMMdd"}_"#
@@ -21,6 +23,10 @@ struct Snippet: Codable, Equatable {
     let name: String
     let keyword: String
     let body: String
+
+    var transfer: TransferSnippet {
+        TransferSnippet(name: name, text: body, keyword: keyword.isEmpty ? nil : keyword)
+    }
 
     func render(at date: Date = Date(), timeZone: TimeZone = .current) -> String {
         let source = body as NSString
@@ -109,6 +115,15 @@ final class SnippetLibrary {
         var updated = items.filter { $0.id != snippet.id }
         updated.append(snippet)
         try persist(updated.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
+    }
+
+    func exportSnapshot() throws -> [Snippet] {
+        guard !unreadable else { throw Failure.unreadable }
+        return items
+    }
+
+    static func export(_ snapshot: [Snippet], to url: URL) throws {
+        try encodeSnippetExport(rows: snapshot.map(\.transfer)).write(to: url, options: .atomic)
     }
 
     func applyImport(_ plan: SnippetImportPlan, to snapshot: [Snippet]) throws {
