@@ -591,8 +591,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 matches.append(.queryHeading("Use “" + query + "” with…"))
-                matches.append(contentsOf: QueryAction.allCases.filter { $0 != .files || !QueryAction.files.rawValue.localizedCaseInsensitiveContains(query) }.map(SearchResult.queryAction))
+                if !QueryAction.files.rawValue.localizedCaseInsensitiveContains(query) { matches.append(.queryAction(.files)) }
+                matches.append(.queryAction(.google))
                 if !Snippet.searchTitle.localizedCaseInsensitiveContains(query) { matches.append(.searchSnippets(query)) }
+                matches.append(.queryAction(.dictionary))
             }
         }
         if !browsingEmoji {
@@ -2095,7 +2097,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .fileCommand:
             title = QueryAction.files.rawValue
             type = "Command"
-            icon = NSImage(systemSymbolName: QueryAction.files.symbol, accessibilityDescription: nil)
+            icon = QueryAction.files.icon
         case let .file(file):
             title = file.url.lastPathComponent
             type = file.metadata
@@ -2118,7 +2120,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case let .queryAction(action):
             title = action.rawValue
             type = action == .google ? "Quicklink" : "Command"
-            icon = NSImage(systemSymbolName: action.symbol, accessibilityDescription: nil)
+            icon = action.icon
         case .application:
             guard let app = application(at: row) else { return nil }
             title = app.name
@@ -2151,7 +2153,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             type = "Command"
         case .createSnippet, .searchSnippets:
             if case .createSnippet = matches[row] { title = Snippet.createTitle } else { title = Snippet.searchTitle }
-            icon = NSImage(systemSymbolName: "text.badge.plus", accessibilityDescription: nil)
+            icon = NSImage(systemSymbolName: "list.bullet.rectangle.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.white, .systemRed]))
             type = "Command"
         case let .snippet(item):
             title = item.name
@@ -2237,7 +2240,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         let source: String?
         switch matches[row] {
         case let .queryAction(action): source = action.source
-        case .exportSnippets, .importSnippets: source = "Snippets"
+        case .createSnippet, .searchSnippets, .exportSnippets, .importSnippets: source = "Snippets"
         case .searchQuicklinks, .quicklinkTransfer: source = QuicklinkTransfer.category
         case .systemCommand: source = SystemCommand.category
         default: source = nil
