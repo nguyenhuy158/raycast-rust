@@ -73,3 +73,9 @@ precondition(saved[0].tags == nil)
 var reordered = tagged[0]
 reordered.tags = ["work", "PROJECT A"]
 precondition(QuicklinkTransfer.merge([reordered], existing: tagged, builtIns: []).duplicates == 1)
+
+let customSchemeData = Data(#"[{"name":"Local receiver","link":"fixture-app://document/example"}]"#.utf8)
+let customSchemeLinks = try QuicklinkTransfer.decode(customSchemeData)
+try QuicklinkTransfer.export(customSchemeLinks, to: file)
+let reimportedSchemes = try QuicklinkTransfer.decode(Data(contentsOf: file))
+precondition(reimportedSchemes == customSchemeLinks)

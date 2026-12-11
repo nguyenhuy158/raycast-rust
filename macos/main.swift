@@ -2724,7 +2724,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private func changeQuicklink(_ change: QuicklinkChange) {
         let name = Quicklink.input("Name")
-        let target = Quicklink.input("Website URL, search template with {query}, or absolute folder path")
+        let target = Quicklink.input("Website URL, app deeplink, search template, or file path")
         let opener = Quicklink.input("Optional application name, e.g. Visual Studio Code")
         let tags = NSTokenField()
         tags.placeholderString = Quicklink.tagHint

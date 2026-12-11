@@ -97,3 +97,20 @@ precondition(QuicklinkTemplate("https://{date}.example.com/path") == nil)
 let westernZone = TimeZone(secondsFromGMT: -8 * 3600)!
 let localDay = QuicklinkTemplate(#"https://example.com/{date format="yyyy-MM-dd"}/{time format="HH-mm"}"#)!
 precondition(localDay.destination([], at: atMidnight, timeZone: westernZone)?.path == "/2024-02-28/16-15")
+
+let customLink = "fixture+notes://open?title={argument}"
+let custom = resolved(customLink, query: "Fictional & private")!
+precondition(custom.absoluteString == "fixture+notes://open?title=Fictional%20%26%20private")
+precondition(resolved("things:///show?id=test")?.path == "/show")
+precondition(resolved("unknown-app://route")?.scheme == "unknown-app")
+for rejected in ["{argument}://host/path", "1bad://route", "https:///missing", "app://{argument}/x",
+                 "app://user:pass@route", "file://localhost/tmp/example", "javascript://host/path", "data://host/path",
+                 "app://", "mailto:fixture@example.invalid"] {
+    precondition(resolved(rejected) == nil)
+}
+var customLibrary = [Quicklink]()
+try QuicklinkChange.create.apply(name: "Synthetic Note", target: customLink, opener: "", to: &customLibrary)
+let customArchive = try PropertyListEncoder().encode(customLibrary)
+var customCache = QuicklinkCache()
+let reopenedCustom = try customCache.load(customArchive)
+precondition(reopenedCustom.first?.destination(query: "offline")?.absoluteString == "fixture+notes://open?title=offline")

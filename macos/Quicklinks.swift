@@ -182,7 +182,9 @@ struct QuicklinkTemplate {
     private static let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_~.")
     private static let maximumArguments = 3
     private static let schemeSeparator = "://"
-    private static let allowedSchemes: Set<String> = ["http", "https", "spotify", "slack", "shortcuts"]
+    private static let fixedScheme = try! NSRegularExpression(pattern: #"\A[A-Za-z][A-Za-z0-9+.\-]*\z"#)
+    private static let webSchemes: Set<String> = ["http", "https"]
+    private static let excludedSchemes: Set<String> = ["file", "javascript", "vbscript", "data"]
     private static let legacyName = "query"
     private let parts: [String]
     private enum Field: String { case name, clipboard, modifiers, temporal, options }
@@ -220,8 +222,11 @@ struct QuicklinkTemplate {
             return
         }
         path = nil
-        guard let boundary = target.range(of: Self.schemeSeparator)?.upperBound else { return nil }
-        let authority = target[boundary...].prefix { !"/?#".contains($0) }
+        guard let separator = target.range(of: Self.schemeSeparator) else { return nil }
+        let scheme = String(target[..<separator.lowerBound]).lowercased()
+        guard Self.fixedScheme.firstMatch(in: scheme, range: NSRange(scheme.startIndex..., in: scheme)) != nil,
+              !Self.excludedSchemes.contains(scheme) else { return nil }
+        let authority = target[separator.upperBound...].prefix { !"/?#".contains($0) }
         guard !authority.contains("{"), !authority.contains("}") else { return nil }
         let source = target as NSString
         var pieces: [String] = []
@@ -279,8 +284,11 @@ struct QuicklinkTemplate {
             guard let encoded = substitution.render(value) else { return nil }
             result += encoded + parts[index + 1]
         }
-        guard let url = URL(string: result), let scheme = url.scheme?.lowercased(), Self.allowedSchemes.contains(scheme),
-              url.host?.isEmpty == false, url.user == nil, url.password == nil else { return nil }
+        guard let url = URL(string: result), let scheme = url.scheme?.lowercased(),
+              url.user == nil, url.password == nil else { return nil }
+        if url.host?.isEmpty != false {
+            guard !Self.webSchemes.contains(scheme), !url.path.isEmpty else { return nil }
+        }
         return url
     }
 }
