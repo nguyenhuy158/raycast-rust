@@ -1275,7 +1275,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 let share = menu.addItem(withTitle: ClipboardShare.title, action: #selector(shareClipboardEntry(_:)), keyEquivalent: "")
                 share.target = self
                 share.representedObject = entry.id
-                if entry.supportsSnippet { items.append((ClipboardEntry.saveAsSnippetTitle, #selector(saveClipAsSnippet))) }
+                if entry.isTextGroup { items.append((ClipboardEntry.saveAsSnippetTitle, #selector(saveClipAsSnippet))) }
             }
             items.append((SequenceCommand.paste.rawValue, #selector(pasteSequentially)))
             items.append((SequenceCommand.reset.rawValue, #selector(resetSequence)))
@@ -1603,7 +1603,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private func performClipboardAction(_ action: ClipboardHistory.PrimaryAction) {
         guard let entry = selectedClip else { return }
-        guard history.restore(entry) else { footer.stringValue = "Copy failed"; return }
+        guard history.restore(entry, for: action) else { footer.stringValue = "Copy failed"; return }
         switch action {
         case .copy: footer.stringValue = "Copied"
         case .paste: pasteIntoTarget()

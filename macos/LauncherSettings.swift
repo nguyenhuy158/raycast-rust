@@ -16,6 +16,8 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private let history: ClipboardHistory
     private let clipboardRecording = NSButton(checkboxWithTitle: "Record clipboard history", target: nil, action: nil)
     private let clipboardStatus = NSTextField(labelWithString: "")
+    static let plainTextLabel = "Prefer pasting as plain text"
+    private let plainText = NSButton(checkboxWithTitle: LauncherSettings.plainTextLabel, target: nil, action: nil)
     private let primaryAction = NSPopUpButton()
     private let exclusions = NSPopUpButton()
     private let removeExclusion = NSButton(title: "Remove", target: nil, action: nil)
@@ -68,6 +70,9 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         let sourceHint = NSTextField(wrappingLabelWithString: "Checks the source app when supplied and the frontmost app at capture. Background copies can have no source.")
         sourceHint.textColor = .secondaryLabelColor
         sourceHint.preferredMaxLayoutWidth = Self.size.width - Self.inset * 2
+        plainText.state = history.prefersPlainText ? .on : .off
+        plainText.target = self
+        plainText.action = #selector(changePlainText)
         let primaryLabel = ClipboardHistory.PrimaryAction.label
         primaryAction.addItems(withTitles: ClipboardHistory.PrimaryAction.allCases.map(\.rawValue))
         primaryAction.selectItem(withTitle: history.primaryAction.rawValue)
@@ -100,7 +105,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         let snoozeLabel = "Focus snooze duration"
         focusSnooze.setAccessibilityLabel(snoozeLabel)
         let snoozeRow = NSStackView(views: [NSTextField(labelWithString: snoozeLabel), focusSnooze])
-        let stack = NSStackView(views: [row, hint, commandRow, recordingRow, excludedLabel, excludeRow, sourceHint, primaryRow, timeoutRow, newline, snoozeRow])
+        let stack = NSStackView(views: [row, hint, commandRow, recordingRow, excludedLabel, excludeRow, sourceHint, primaryRow, plainText, timeoutRow, newline, snoozeRow])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = Self.spacing
@@ -129,6 +134,8 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         history.primaryAction = choice
         didChange()
     }
+
+    @objc private func changePlainText() { history.prefersPlainText = plainText.state == .on }
 
     @objc private func changeTimeout() {
         if let value = ClipboardSequence.Timeout(rawValue: timeout.selectedTag()) { sequence.timeout = value }

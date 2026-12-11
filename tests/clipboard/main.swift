@@ -4,7 +4,7 @@ let board = NSPasteboard.withUniqueName()
 let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 let archive = directory.appendingPathComponent("pinned.plist")
 defer { board.releaseGlobally(); try? FileManager.default.removeItem(at: directory) }
-let history = ClipboardHistory(board: board, archive: archive)
+let history = ClipboardHistory(board: board, archive: archive, foreground: { "example.clipboard.fixture" })
 func copy(_ item: NSPasteboardItem) {
     board.clearContents()
     precondition(board.writeObjects([item]))
@@ -116,7 +116,7 @@ for index in 0..<105 {
     savedPins.append(entry)
 }
 try PropertyListEncoder().encode(savedPins).write(to: pressureArchive)
-let fullHistory = ClipboardHistory(board: board, archive: pressureArchive)
+let fullHistory = ClipboardHistory(board: board, archive: pressureArchive, foreground: { "example.clipboard.fixture" })
 for index in 0..<102 {
     board.clearContents()
     board.setString("Recent copy \(index)", forType: .string)
@@ -157,7 +157,7 @@ precondition(snippetBoard.changeCount == snippetGeneration)
 let snippetFile = NSPasteboardItem()
 snippetFile.setString("file:///tmp/fixture", forType: .fileURL)
 snippetFile.setString("/tmp/fixture", forType: .string)
-precondition(ClipboardEntry(items: [snippetPlain, snippetFile])?.supportsSnippet == false)
+precondition(ClipboardEntry(items: [snippetPlain, snippetFile])?.isTextGroup == false)
 let blank = NSPasteboardItem()
 blank.setString(" \n ", forType: .string)
 precondition(ClipboardEntry(items: [blank])?.snippetText() == nil)
@@ -195,3 +195,20 @@ precondition(preferencesHistory.primaryAction == .paste && preferencesHistory.pr
 preferencesHistory.primaryAction = .copy
 let reopened = ClipboardHistory(board: board, archive: archive, defaults: preferences)
 precondition(reopened.primaryAction == .copy && reopened.primaryAction.alternate == .paste)
+precondition(!reopened.prefersPlainText)
+precondition(reopened.restore(reloadedGroup, for: .paste) && ClipboardEntry(board: board)?.items == grouped.items)
+preferencesHistory.prefersPlainText = true
+precondition(reopened.prefersPlainText && reopened.restore(reloadedGroup, for: reopened.primaryAction.alternate))
+precondition(board.pasteboardItems?.allSatisfy { $0.types == [.string] } == true)
+precondition(board.pasteboardItems?.map { $0.string(forType: .string) } == ["Grouped sample", "Second & last"])
+precondition(reopened.restore(reloadedGroup, for: reopened.primaryAction) && ClipboardEntry(board: board)?.items == grouped.items)
+precondition(reopened.restore(styledEntry, format: .rtf) && board.data(forType: .rtf) == rtf)
+for extra in [[NSPasteboard.PasteboardType.fileURL.rawValue: Data("file:///tmp/preference-fixture".utf8)], tiffEntry.items[0]] {
+    var item = extra
+    item[NSPasteboard.PasteboardType.string.rawValue] = Data("Alternate text".utf8)
+    let mixed = try ClipboardEntry(importedItems: grouped.items + [item], pinned: false, createdAt: "")
+    precondition(reopened.restore(mixed, for: .paste) && ClipboardEntry(board: board)?.items == mixed.items)
+}
+let invalidRTF = Data([0xff])
+let damagedText = try ClipboardEntry(importedItems: [[NSPasteboard.PasteboardType.rtf.rawValue: invalidRTF]], pinned: false, createdAt: "")
+precondition(reopened.restore(damagedText, for: .paste) && board.data(forType: .rtf) == invalidRTF)

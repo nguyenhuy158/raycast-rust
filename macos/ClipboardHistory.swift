@@ -236,7 +236,7 @@ struct ClipboardEntry: Codable, Equatable {
     private static let snippetSeparator = "\n"
     static let saveAsSnippetTitle = "Save as Snippet"
 
-    var supportsSnippet: Bool {
+    var isTextGroup: Bool {
         !items.isEmpty && items.allSatisfy { item in
             item[NSPasteboard.PasteboardType.fileURL.rawValue] == nil &&
                 item[NSPasteboard.PasteboardType.png.rawValue] == nil &&
@@ -246,7 +246,7 @@ struct ClipboardEntry: Codable, Equatable {
     }
 
     func snippetText(allowBlank: Bool = false) -> String? {
-        guard supportsSnippet else { return nil }
+        guard isTextGroup else { return nil }
         var parts = [String]()
         for item in items {
             guard let text = ClipboardFormat.plainText.convert(item)?.string(forType: .string) else { return nil }
@@ -281,6 +281,7 @@ struct ClipboardEntry: Codable, Equatable {
 }
 
 final class ClipboardHistory {
+    private static let plainTextPreference = "clipboardPreferPlainText"
     private static let recordingKey = "clipboardCaptureEnabled"
     private static let exclusionsKey = "clipboardExcludedApplications"
     private static let initialExclusions = ["com.apple.Passwords", "com.apple.keychainaccess"]
@@ -301,6 +302,10 @@ final class ClipboardHistory {
     var primaryAction: PrimaryAction {
         get { defaults.string(forKey: PrimaryAction.preference).flatMap(PrimaryAction.init(rawValue:)) ?? .paste }
         set { defaults.set(newValue.rawValue, forKey: PrimaryAction.preference) }
+    }
+    var prefersPlainText: Bool {
+        get { defaults.bool(forKey: Self.plainTextPreference) }
+        set { defaults.set(newValue, forKey: Self.plainTextPreference) }
     }
     var recordingEnabled: Bool { defaults.bool(forKey: Self.recordingKey) }
     private static let entryLimit = 100
@@ -642,6 +647,11 @@ final class ClipboardHistory {
                 }
             }
         }
+    }
+
+    func restore(_ entry: ClipboardEntry, for action: PrimaryAction) -> Bool {
+        if action == .paste, prefersPlainText, entry.isTextGroup, restore(entry, format: .plainText) { return true }
+        return restore(entry)
     }
 
     func restore(_ entry: ClipboardEntry, format: ClipboardFormat? = nil) -> Bool {
