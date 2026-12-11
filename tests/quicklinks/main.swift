@@ -33,3 +33,20 @@ precondition(Quicklink.matching("  TICKETS ", in: library).map(\.target) == [tem
 precondition(Quicklink.matching("example.org", in: library).isEmpty)
 precondition(Quicklink.matching("unknown", in: library).isEmpty)
 print("Quicklink name filtering preserves destinations and order")
+
+var saved = try cache.load(data)
+let source = saved[0]
+try QuicklinkChange.edit(source).apply(name: "Renamed", target: source.target, opener: "", to: &saved)
+precondition(saved[0].commandIdentity == source.commandIdentity)
+let changed = saved[0]
+try QuicklinkChange.duplicate(changed).apply(name: "Separate copy", target: changed.target, opener: "", to: &saved)
+let persisted = try cache.load(PropertyListEncoder().encode(saved))
+precondition(persisted.count == 2 && persisted[0].commandIdentity != persisted[1].commandIdentity)
+precondition(persisted[1].savedIndex == 1 && persisted[1].name == "Separate copy")
+for stale in [first, source] {
+    do {
+        try QuicklinkChange.edit(stale).apply(name: "Rejected", target: stale.target, opener: "", to: &saved)
+        preconditionFailure("Changed or built-in Quicklink accepted")
+    } catch QuicklinkChange.Failure.stale {}
+}
+print("Quicklink identity, duplicate persistence and stale or built-in edit rejection passed")

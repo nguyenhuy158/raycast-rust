@@ -823,7 +823,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private func favoriteID(_ result: SearchResult) -> FavoriteID? {
         switch result {
         case let .application(index): return application(index: index).map { .application($0.path) }
-        case let .quicklink(link): return .quicklink(link.name, link.target, link.application)
+        case let .quicklink(link):
+            switch link.commandIdentity {
+            case let .legacy(name, target, app): return .quicklink(name, target, app)
+            case let .unique(id): return .savedQuicklink(id)
+            }
         case let .snippet(item): return .snippet(item.id)
         case let .systemCommand(command): return .system(command.rawValue)
         case let .windowCommand(command): return .window(command.rawValue)
@@ -860,7 +864,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case let .quicklinkTransfer(name): return QuicklinkTransfer(rawValue: name).map(SearchResult.quicklinkTransfer)
         case let .quicklink(name, target, app):
             let links = builtInLinks + ((try? savedLinks) ?? [])
-            return links.first { $0.name == name && $0.target == target && $0.application == app }.map(SearchResult.quicklink)
+            return links.first { $0.commandIdentity == .legacy(name, target, app) }.map(SearchResult.quicklink)
+        case let .savedQuicklink(id):
+            return (try? savedLinks)?.first { $0.commandIdentity == .unique(id) }.map(SearchResult.quicklink)
         case let .snippet(id): return snippetLibrary.items.first { $0.id == id }.map(SearchResult.snippet)
         case .settings: return .settingsCommand
         case .quickAI: return .quickAICommand
@@ -1051,9 +1057,13 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             choices = list
         } else if browsingQuicklinks {
             var items: [(String, Selector)] = []
-            if case .quicklink = selectedResult {
+            if case let .quicklink(link) = selectedResult {
                 items = [("Open Quicklink", #selector(openSelection)), (Quicklink.copyNameTitle, #selector(copyQuicklink(_:))),
                          (Quicklink.copyLinkTitle, #selector(copyQuicklink(_:)))]
+                if link.savedIndex != nil {
+                    items.append((QuicklinkChange.editTitle, #selector(editQuicklink)))
+                    items.append((QuicklinkChange.duplicateTitle, #selector(duplicateQuicklink)))
+                }
             }
             items.append((Quicklink.createTitle, #selector(createQuicklink)))
             choices = items
@@ -2032,22 +2042,29 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         footer.stringValue = NSPasteboard.general.setString(value, forType: .string) ? "Copied" : "Copy failed"
     }
 
-    @objc private func createQuicklink() {
+    @objc private func createQuicklink() { changeQuicklink(.create) }
+
+    @objc private func editQuicklink() {
+        if case let .quicklink(link) = selectedResult { changeQuicklink(.edit(link)) }
+    }
+
+    @objc private func duplicateQuicklink() {
+        if case let .quicklink(link) = selectedResult { changeQuicklink(.duplicate(link)) }
+    }
+
+    private func changeQuicklink(_ change: QuicklinkChange) {
         let name = Quicklink.input("Name")
         let target = Quicklink.input("Website URL, search template with {query}, or absolute folder path")
         let opener = Quicklink.input("Optional application name, e.g. Visual Studio Code")
-        guard Quicklink.prompt(Quicklink.createTitle, fields: [name, target, opener], action: "Save") else { return }
-        let title = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let application = opener.stringValue.isEmpty ? nil : NSWorkspace.shared.fullPath(forApplication: opener.stringValue)
-        guard opener.stringValue.isEmpty || application != nil else { footer.stringValue = "Application could not be found"; return }
-        let link = Quicklink(name: title, target: target.stringValue, application: application.map { URL(fileURLWithPath: $0) })
-        guard !title.isEmpty, let url = link.destination(query: "query"),
-              !url.isFileURL || FileManager.default.fileExists(atPath: url.path) else { footer.stringValue = "Enter a name and valid URL or path"; return }
+        name.stringValue = change.suggestedName
+        target.stringValue = change.source?.target ?? ""
+        opener.stringValue = change.source?.openerText ?? ""
+        guard Quicklink.prompt(change.title, fields: [name, target, opener], action: "Save") else { return }
         do {
             var links = try savedLinks
-            links.append(link)
+            try change.apply(name: name.stringValue, target: target.stringValue, opener: opener.stringValue, to: &links)
             UserDefaults.standard.set(try PropertyListEncoder().encode(links), forKey: Quicklink.defaultsKey)
-            field.stringValue = title
+            field.stringValue = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             refresh()
         } catch { footer.stringValue = error.localizedDescription }
     }

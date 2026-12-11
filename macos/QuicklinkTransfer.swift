@@ -82,7 +82,9 @@ enum QuicklinkTransfer: String, CaseIterable {
                 if matches.contains(row) { duplicates += 1 } else { conflicts += 1 }
             } else {
                 names[row.name] = [row]
-                next.append(link)
+                var saved = link
+                saved.identity = .unique(UUID())
+                next.append(saved)
             }
         }
         return Merge(links: next, added: next.count - existing.count, duplicates: duplicates, conflicts: conflicts)
