@@ -262,6 +262,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private var runningAppsObservation: NSKeyValueObservation?
     private var runningAppPaths = Set<String>()
     private var outsideClickMonitor: Any?
+    private var historyRefreshPending = false
     private var resumeAfterOutsideClick = false
 
     private func launcherShortcutPressed() {
@@ -311,8 +312,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         panel.handleKey = { [weak self] in self?.handleKey($0) ?? false }
         history.changed = { [weak self] in
-            guard let self, self.browsingHistory, self.panel.isVisible else { return }
-            self.refreshVisibleHistory()
+            guard let self, self.browsingHistory else { return }
+            self.historyRefreshPending = true
+            self.refreshHistoryIfReady()
         }
         if history.recordingEnabled { history.start() }
         if UserDefaults.standard.bool(forKey: SnippetLibrary.expansionKey), !snippetExpansion.start() {
@@ -501,6 +503,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if let front = NSWorkspace.shared.frontmostApplication, front != .current { pasteTarget = front }
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
+        refreshHistoryIfReady()
         if windowRequest != nil { showWindows(field.stringValue) }
         if menuRequest != nil, priorTarget != pasteTarget { showMenuItems(field.stringValue) }
     }
@@ -588,7 +591,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     func controlTextDidChange(_ notification: Notification) { screenshotRequest = nil; refresh() }
 
-    private func refreshVisibleHistory() {
+    private func refreshHistoryIfReady() {
+        guard historyRefreshPending, browsingHistory, panel.isVisible, actionPanel == nil else { return }
         let selectedID = selectedClip?.id
         let visible = table.visibleRect
         let visibleRows = table.rows(in: visible)
@@ -720,6 +724,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         } else if browsingEmoji {
             matches = emojiGrid.load(query).map(SearchResult.emoji)
         } else if browsingHistory {
+            historyRefreshPending = false
             let kind = clipboardTypes.titleOfSelectedItem.flatMap(ClipboardKind.init(rawValue:))
             let entries = history.results(matching: query, kind: kind)
             rootSection = entries.first.map { $0.pinned ? Layout.pinnedHeading : Layout.recentHeading } ?? Self.clipboardTitle
@@ -1294,6 +1299,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         self.actionPanel = nil
         actions.state = .off
         panel.makeFirstResponder(field)
+        if historyRefreshPending { DispatchQueue.main.async { [weak self] in self?.refreshHistoryIfReady() } }
     }
 
     @objc private func showActions() {
