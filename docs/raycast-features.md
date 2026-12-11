@@ -78,7 +78,7 @@ See the [MVP acceptance checklist](mvp.md) for runtime evidence.
 
 - [ ] [Hyper Key](https://manual.raycast.com/hyper-key)
 - [ ] [Cloud sync](https://manual.raycast.com/cloud-sync)
-- [ ] [Dynamic placeholders](https://manual.raycast.com/dynamic-placeholders) — Snippets expands date, time, date and time, weekday and UUID tokens. Temporal tokens accept a custom format and signed calendar offsets. Locale overrides, argument prompts, modifiers and placeholders that reference other content remain open.
+- [ ] [Dynamic placeholders](https://manual.raycast.com/dynamic-placeholders) — Snippets expands date, time, date and time, weekday and UUID tokens. Temporal tokens accept signed calendar offsets and either a custom format or a system-supported locale such as `fr-FR`. Unicode locale extensions can select a 24-hour clock. Argument prompts, modifiers and placeholders that reference other content remain open.
 - [ ] [Browser integration](https://manual.raycast.com/browser-extension)
 - [ ] [Widgets](https://manual.raycast.com/widgets)
 - [ ] [Script commands](https://manual.raycast.com/script-commands)
