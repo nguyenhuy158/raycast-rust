@@ -40,10 +40,10 @@ store.wake()
 precondition(restored.current?.paused == false && restored.current?.remainingSeconds == 410)
 clock += 410
 precondition(store.current == nil && restored.targets == nil)
-precondition(targets.blocked(application: "test.focus.fixture", website: { fatalError() }) != nil)
-precondition(targets.blocked(application: "com.apple.Safari", website: { "news.example.test" }) != nil)
-precondition(targets.blocked(application: "com.google.Chrome", website: { "notexample.test" }) == nil)
-precondition(targets.blocked(application: "com.apple.TextEdit", website: { fatalError() }) == nil)
+precondition(targets.blockedRule(application: "test.focus.fixture", website: { fatalError() }) != nil)
+precondition(targets.blockedRule(application: "com.apple.Safari", website: { "news.example.test" }) != nil)
+precondition(targets.blockedRule(application: "com.google.Chrome", website: { "notexample.test" }) == nil)
+precondition(targets.blockedRule(application: "com.apple.TextEdit", website: { fatalError() }) == nil)
 precondition(!FocusTargets.validHost("https://test.example/path") && FocusTargets.validHost("news.example.test"))
 print("Custom duration, paused relaunch, sleep/wake, resumed expiry, exact app and browser-domain boundaries passed")
 
@@ -81,3 +81,36 @@ precondition(restored.restart()?.remainingSeconds == 180)
 precondition(store.edit(goal: "Unlimited restart", minutes: nil, targets: targets))
 precondition(store.restart()?.goal == "Unlimited restart" && store.current?.remainingSeconds == nil)
 print("Restart resets running and paused timers and retains targets, placement and unlimited duration")
+
+store.complete()
+let overlapping = "test.example"
+let snoozeTargets = FocusTargets(applications: [overlapping], websites: [overlapping, "other.example"])
+precondition(store.start(goal: "Fixture snooze", minutes: 10, targets: snoozeTargets))
+let applicationRule = FocusTargets.Rule.application(overlapping)
+let websiteRule = FocusTargets.Rule.website(overlapping)
+precondition(store.snoozeDuration == .three && store.snooze(applicationRule))
+precondition(restored.isSnoozed(applicationRule) && !restored.isSnoozed(websiteRule))
+clock += 179
+precondition(store.isSnoozed(applicationRule) && store.current?.remainingSeconds == 421)
+clock += 1
+precondition(!store.isSnoozed(applicationRule))
+store.snoozeDuration = .one
+precondition(restored.snoozeDuration == .one && restored.snooze(websiteRule))
+precondition(!store.snooze(.website("unlisted.example")))
+store.snoozeDuration = .disabled
+precondition(!restored.isSnoozed(websiteRule) && !store.snooze(applicationRule))
+store.snoozeDuration = .five
+store.pause(true)
+precondition(!store.snooze(websiteRule))
+store.pause(false)
+precondition(store.snooze(websiteRule))
+_ = store.restart()
+precondition(!store.isSnoozed(websiteRule))
+precondition(store.snooze(websiteRule))
+store.complete()
+precondition(!store.isSnoozed(websiteRule) && restored.snoozeDuration == .five)
+print("Focus snooze duration, separate app and website targets, persisted deadline, expiry, timer, disable, restart and completion passed")
+
+let browser = "com.apple.safari"
+let browserRules = FocusTargets(applications: [browser], websites: [overlapping])
+precondition(browserRules.blockedRule(application: browser, snoozed: { $0 == .application(browser) }, website: { overlapping }) == websiteRule)

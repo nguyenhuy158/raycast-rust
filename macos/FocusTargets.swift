@@ -2,6 +2,22 @@ import AppKit
 import ApplicationServices
 
 struct FocusTargets: Codable {
+    enum Rule: Hashable {
+        case application(String), website(String)
+        var label: String {
+            switch self {
+            case .application(let id), .website(let id): return id
+            }
+        }
+
+        var key: String {
+            switch self {
+            case .application(let id): return "app:" + id.lowercased()
+            case .website(let domain): return "site:" + domain.lowercased()
+            }
+        }
+    }
+
     static let responseTimeout: Float = 0.2
     static let separator = ","
     static let supportedBrowsers: Set<String> = ["com.apple.safari", "com.google.chrome"]
@@ -20,11 +36,12 @@ struct FocusTargets: Codable {
         }
     }
 
-    func blocked(application: String, website: () -> String?) -> String? {
+    func blockedRule(application: String, snoozed: (Rule) -> Bool = { _ in false }, website: () -> String?) -> Rule? {
         let id = application.lowercased()
-        if applications.contains(id) { return application }
+        let app = Rule.application(id)
+        if applications.contains(id), !snoozed(app) { return app }
         guard !websites.isEmpty, Self.supportedBrowsers.contains(id), let host = website()?.lowercased() else { return nil }
-        return websites.first { host == $0 || host.hasSuffix("." + $0) }
+        return websites.first { (host == $0 || host.hasSuffix("." + $0)) && !snoozed(.website($0)) }.map(Rule.website)
     }
 
     static func visibleHost(process: pid_t) -> String? {

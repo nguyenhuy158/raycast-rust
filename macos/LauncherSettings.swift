@@ -10,7 +10,9 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private static let invalidHint = "Include Control, Option or Command, or press a function key."
     private static let inset: CGFloat = 22
     private static let spacing: CGFloat = 12
-    private static let size = NSSize(width: 490, height: 412)
+    private static let size = NSSize(width: 490, height: 460)
+    private let focusStore: FocusStore
+    private let focusSnooze = NSPopUpButton()
     private let history: ClipboardHistory
     private let clipboardRecording = NSButton(checkboxWithTitle: "Record clipboard history", target: nil, action: nil)
     private let clipboardStatus = NSTextField(labelWithString: "")
@@ -30,7 +32,8 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private let hint = NSTextField(wrappingLabelWithString: instructions)
     private var monitor: Any?
 
-    init(binding: GlobalShortcut, commandKeys: CommandHotkeys, history: ClipboardHistory, sequence: ClipboardSequence, didChange: @escaping () -> Void) {
+    init(binding: GlobalShortcut, commandKeys: CommandHotkeys, history: ClipboardHistory, sequence: ClipboardSequence, focusStore: FocusStore, didChange: @escaping () -> Void) {
+        self.focusStore = focusStore
         self.commandKeys = commandKeys
         self.sequence = sequence
         self.history = history
@@ -79,7 +82,17 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         edit.target = self
         edit.action = #selector(editCommand)
         let commandRow = NSStackView(views: [NSTextField(labelWithString: "Command Hotkeys"), assigned, edit])
-        let stack = NSStackView(views: [row, hint, commandRow, recordingRow, excludedLabel, excludeRow, sourceHint, timeoutRow, newline])
+        for choice in FocusStore.SnoozeDuration.allCases {
+            focusSnooze.addItem(withTitle: choice.title)
+            focusSnooze.lastItem?.tag = choice.rawValue
+        }
+        focusSnooze.selectItem(withTag: focusStore.snoozeDuration.rawValue)
+        focusSnooze.target = self
+        focusSnooze.action = #selector(changeFocusSnooze)
+        let snoozeLabel = "Focus snooze duration"
+        focusSnooze.setAccessibilityLabel(snoozeLabel)
+        let snoozeRow = NSStackView(views: [NSTextField(labelWithString: snoozeLabel), focusSnooze])
+        let stack = NSStackView(views: [row, hint, commandRow, recordingRow, excludedLabel, excludeRow, sourceHint, timeoutRow, newline, snoozeRow])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = Self.spacing
@@ -95,6 +108,12 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         refreshClipboard()
         panel.center()
         display()
+    }
+
+    @objc private func changeFocusSnooze() {
+        guard let duration = FocusStore.SnoozeDuration(rawValue: focusSnooze.selectedTag()) else { return }
+        focusStore.snoozeDuration = duration
+        didChange()
     }
 
     @objc private func changeTimeout() {
