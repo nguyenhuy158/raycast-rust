@@ -1272,6 +1272,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 }
                 items = [(history.primaryAction.alternate.rawValue, #selector(alternateClipboardAction)), ("Rename Entry…", #selector(renameEntry)),
                          (entry.pinned ? "Unpin" : "Pin", #selector(pinEntry)), ("Delete Entry", #selector(deleteEntry))]
+                let share = menu.addItem(withTitle: ClipboardShare.title, action: #selector(shareClipboardEntry(_:)), keyEquivalent: "")
+                share.target = self
+                share.representedObject = entry.id
                 if entry.supportsSnippet { items.append((ClipboardEntry.saveAsSnippetTitle, #selector(saveClipAsSnippet))) }
             }
             items.append((SequenceCommand.paste.rawValue, #selector(pasteSequentially)))
@@ -2059,6 +2062,16 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 }
             }
         }
+    }
+
+    @objc private func shareClipboardEntry(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID, let entry = history.entries.first(where: { $0.id == id }),
+              let items = ClipboardShare.items(for: entry) else {
+            footer.stringValue = "Entry unavailable for sharing"
+            return
+        }
+        let picker = NSSharingServicePicker(items: items)
+        picker.show(relativeTo: actions.bounds, of: actions, preferredEdge: .minY)
     }
 
     @objc private func saveClipAsSnippet() {
