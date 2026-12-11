@@ -1,22 +1,32 @@
 import AppKit
 
-enum QueryAction: String, CaseIterable {
+enum QueryAction: String {
     case files = "Search Files"
     case google = "Search Google"
     case dictionary = "Define Word"
 
-    var symbol: String {
+    var icon: NSImage? {
+        let symbol: String
+        let colors: [NSColor]
         switch self {
-        case .files: return "doc.text.magnifyingglass"
-        case .google: return "magnifyingglass"
-        case .dictionary: return "book.closed"
+        case .files: (symbol, colors) = ("magnifyingglass.circle.fill", [.white, .systemRed])
+        case .google: (symbol, colors) = ("globe.americas.fill", [.systemBlue])
+        case .dictionary: (symbol, colors) = ("book.closed.fill", [.systemBrown])
         }
+        return NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: colors))
     }
+
+    private static let browserName: String = {
+        guard let url = URL(string: "https://www.google.com"),
+              let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return "Default Browser" }
+        return app.deletingPathExtension().lastPathComponent
+    }()
 
     var source: String {
         switch self {
         case .files: return "File Search"
-        case .google: return "Default Browser"
+        case .google: return Self.browserName
         case .dictionary: return "Dictionary"
         }
     }
