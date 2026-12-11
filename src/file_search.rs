@@ -21,8 +21,10 @@ pub fn rank_file_paths(paths: Vec<String>, query: String) -> Vec<u64> {
                 Match::Exact
             } else if name.starts_with(&term) {
                 Match::Prefix
-            } else {
+            } else if name.contains(&term) {
                 Match::Substring
+            } else {
+                Match::Content
             };
             Some((rank, name, index))
         })
@@ -40,6 +42,7 @@ enum Match {
     Exact,
     Prefix,
     Substring,
+    Content,
 }
 
 #[cfg(test)]
@@ -52,10 +55,11 @@ mod tests {
             "/home/report.txt",
             "/home/.work/report",
             "/home/Report",
+            "/home/01-content-only.txt",
         ];
         assert_eq!(
             rank_file_paths(paths.map(String::from).into(), "report".into()),
-            [3, 1, 0]
+            [3, 1, 0, 4]
         );
     }
 }

@@ -53,6 +53,7 @@ struct FoundFile {
 
 final class FileSearch {
     static let recentTitle = "Recently Used"
+    private static let contentSearchKey = "fileSearchIncludesContents"
     private static let recentKey = "openedSearchFiles"
     private static let recentLimit = 100
     private let defaults: UserDefaults
@@ -83,6 +84,19 @@ final class FileSearch {
     init(scopes: [URL] = [FileManager.default.homeDirectoryForCurrentUser, URL(fileURLWithPath: "/Applications")], defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.defaultScopes = scopes
+    }
+
+    var contentSearchEnabled: Bool {
+        get { defaults.bool(forKey: Self.contentSearchKey) }
+        set { defaults.set(newValue, forKey: Self.contentSearchKey) }
+    }
+
+    static func predicate(for term: String, includeContent: Bool) -> NSPredicate {
+        let contains = "%K CONTAINS[cd] %@"
+        let name = NSPredicate(format: contains, NSMetadataItemFSNameKey, term)
+        guard includeContent else { return name }
+        let body = NSPredicate(format: contains, kMDItemTextContent as String, term)
+        return NSCompoundPredicate(orPredicateWithSubpredicates: [name, body])
     }
 
     private var opened: [String: Date] {
@@ -157,7 +171,7 @@ final class FileSearch {
             request.predicate = NSPredicate(format: "%K > %@ AND %K == %@", kMDItemLastUsedDate as String, Date.distantPast as NSDate, kMDItemContentTypeTree as String, UTType.data.identifier)
             request.sortDescriptors = [NSSortDescriptor(key: kMDItemLastUsedDate as String, ascending: false)]
         } else {
-            request.predicate = NSPredicate(format: "%K CONTAINS[cd] %@", NSMetadataItemFSNameKey, term)
+            request.predicate = Self.predicate(for: term, includeContent: contentSearchEnabled)
             request.sortDescriptors = [NSSortDescriptor(key: NSMetadataItemFSNameKey, ascending: true)]
         }
         query = request
