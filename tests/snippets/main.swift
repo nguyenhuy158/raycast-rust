@@ -118,7 +118,17 @@ board.clearContents()
 precondition(clipboardSnippet.render { board.string(forType: .string) } == "Left  /  Right")
 board.setData(Data([1]), forType: .tiff)
 precondition(clipboardSnippet.copy(to: board) && board.string(forType: .string) == "Left  /  Right")
-let unsupported = "{clipboard offset=1} {clipboard | uppercase}"
+let unsupported = "{clipboard offset=1} {clipboard | uppercase | unknown} {date | uppercase}"
 let untouched = Snippet(id: UUID(), name: "Unsupported", keyword: "", body: unsupported)
 precondition(untouched.render { fatalError("Unexpected clipboard read") } == unsupported)
 print("Clipboard snapshot, literal text, empty/non-text removal and snapshot before copy passed")
+
+let modifiers = Snippet(id: UUID(), name: "Format fixture", keyword: "fmt", body: "{clipboard | trim | uppercase} / {clipboard|trim|lowercase|percent-encode} / {clipboard | trim | json-stringify | raw}")
+let input = "  É /\"?\n"
+let expected = #"É /"? / %C3%A9%20%2F%22%3F / "É /\"?""#
+board.clearContents()
+board.setString(input, forType: .string)
+precondition(modifiers.copy(to: board) && board.string(forType: .string) == expected)
+board.clearContents()
+precondition(modifiers.copy(to: board) && board.string(forType: .string) == " /  / ")
+print("Clipboard text modifiers, chaining, Unicode encoding and copy invocation passed")
