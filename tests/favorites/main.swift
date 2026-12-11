@@ -18,3 +18,14 @@ precondition(Favorites(defaults: defaults).ids == [.searchFiles, link, snippet])
 let missing = restored.grouped([app, sameName], identity: { $0 })
 precondition(missing.favorites.isEmpty && missing.other == [app, sameName])
 print("Favorites order, stable identities, reload, duplicate suppression, removal and missing items passed")
+
+var suggestions = RootSuggestions(defaults: defaults)
+precondition(suggestions.ranked(excluding: [], available: { _ in true }).first == .clipboardHistory)
+for id in [app, .createNote, app, .settings] { suggestions.record(id) }
+let learned = RootSuggestions(defaults: defaults)
+let visible = learned.ranked(excluding: [.settings], available: { $0 != .searchFiles })
+precondition(visible.prefix(2).elementsEqual([app, .createNote]))
+precondition(Set(visible).count == visible.count && !visible.contains(.settings) && !visible.contains(.searchFiles))
+for _ in 0..<32 { suggestions.record(.emojiPicker) }
+precondition(!suggestions.ranked(excluding: [], available: { _ in true }).contains(app))
+print("Suggestions defaults, recency ties, frequency, favorites, persistence and capped history passed")

@@ -53,7 +53,7 @@ See the [MVP acceptance checklist](mvp.md) for runtime evidence.
 
 | Raycast feature | Available in the port | Remaining |
 | --- | --- | --- |
-| [Root search](https://manual.raycast.com/search-bar) | Favorites, apps, commands, quicklinks and query actions for file search, Google and Dictionary | Additional providers and suggestions |
+| [Root search](https://manual.raycast.com/search-bar) | Favorites, local command suggestions, apps, commands, quicklinks and query actions for file search, Google and Dictionary | Additional providers and onboarding-based suggestions |
 | [Applications](https://manual.raycast.com/applications) | Find, open, reveal in the configured file viewer, show package contents and copy an application’s name, path or bundle identifier | Additional management actions and preferences |
 | [Action Panel](https://manual.raycast.com/action-panel) | Searchable in-launcher panel with fuzzy action matching, keyboard navigation, favorite toggles and contextual clipboard shortcuts | Command configuration submenus and additional actions |
 | [Keyboard shortcuts](https://manual.raycast.com/keyboard-shortcuts) | Configurable launcher hotkey, per-command global hotkeys, arrows, Return, Escape and application actions | Broader command navigation |
@@ -61,6 +61,7 @@ See the [MVP acceptance checklist](mvp.md) for runtime evidence.
 ## Launcher settings and navigation
 
 - [x] Root Favorites — use Actions to add or remove applications, supported built-in commands, Quicklinks and Snippets. The empty-query root lists favorites first in saved order.
+- [x] Empty search shows up to five suggested commands and applications below Favorites. It learns from the last 32 supported selections and fills unused slots with common built-in commands.
 
 - [ ] [Custom aliases and per-command shortcuts](https://manual.raycast.com/command-aliases-and-hotkeys) — Use Actions → Set Alias on an application, built-in command, snippet or quicklink. Exact and prefix matches rise to the top of root search. Actions → Set Hotkey assigns a global shortcut to a command, including Paste Sequentially. Assigned chords appear in root results and in the Settings list, where they can be changed or removed. Direct paste requires Accessibility. Modifier-only gestures, shortcut suggestions and automatic argument focus remain open.
 - [ ] [Settings UI](https://manual.raycast.com/settings) — open Settings with Command–comma or from root search. Record a global launcher hotkey or restore Control–Option–Space. Edit or clear assigned command hotkeys, control clipboard recording and excluded apps, and configure sequential paste timing and newlines. Additional Raycast settings remain open.

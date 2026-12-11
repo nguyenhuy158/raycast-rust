@@ -147,6 +147,7 @@ private enum SearchResult {
 private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
     private let builtInLinks = searchLinks().map { Quicklink(name: $0.name, target: $0.template, application: nil) }
     private var favorites = Favorites()
+    private var suggestions = RootSuggestions()
     private var aliases = CommandAliases()
     private var quicklinkCache = QuicklinkCache()
     private var savedLinks: [Quicklink] {
@@ -446,7 +447,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         browsingSnippets = false
         browsingEmoji = false
         browsingHistory = false
-        field.placeholderString = "Search applications and commands…"
+        field.placeholderString = "Search for apps and commands…"
         field.stringValue = ""
         refresh()
         NSApp.activate(ignoringOtherApps: true)
@@ -641,9 +642,18 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
             if query.isEmpty {
                 let grouped = favorites.grouped(matches, identity: favoriteID)
+                let available = Set(grouped.other.compactMap(favoriteID))
+                let ranked = suggestions.ranked(excluding: favorites.ids, available: available.contains)
+                let suggested = Favorites.grouped(grouped.other, ordered: ranked, identity: favoriteID)
+                matches = suggested.other
+                if !suggested.favorites.isEmpty {
+                    if !matches.isEmpty { matches.insert(.queryHeading(rootSection), at: 0) }
+                    matches.insert(contentsOf: suggested.favorites, at: 0)
+                    rootSection = RootSuggestions.title
+                }
                 if !grouped.favorites.isEmpty {
-                    let rest: [SearchResult] = grouped.other.isEmpty ? [] : [.queryHeading(rootSection)] + grouped.other
-                    matches = grouped.favorites + rest
+                    if !matches.isEmpty { matches.insert(.queryHeading(rootSection), at: 0) }
+                    matches.insert(contentsOf: grouped.favorites, at: 0)
                     rootSection = Favorites.title
                 }
             }
@@ -1563,6 +1573,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     @objc private func openSelection() {
+        if let id = selectedResult.flatMap(favoriteID) { suggestions.record(id) }
         if case let .meetingReminder(selected) = selectedResult {
             guard let event = schedule.reminder(), event.id == selected.id, event.start == selected.start,
                   let url = ScheduleEvent.conference(event.meeting) else { refresh(); return }
