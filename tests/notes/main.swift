@@ -192,3 +192,40 @@ formatEditor.insertText("!", replacementRange: formatEditor.selectedRange())
 precondition(formatEditor.string == emphasisText + "**now**!")
 formatPanel.performClose(nil)
 print("Bold and italic shortcuts round-trip Unicode Markdown and remove existing formatting.")
+
+let editedLinesFile = fixture.appendingPathComponent("edited-lines/notes.md")
+let editedLinesNote = FloatingNote(url: editedLinesFile)
+let (linesPanel, linesEditor) = editor(for: editedLinesNote)
+let originalLines = "# Heading\n- List 🦊\nKeep **bold** and _italic_."
+linesEditor.insertText(originalLines, replacementRange: linesEditor.selectedRange())
+func lineTraits(_ text: String) -> NSFontTraitMask {
+    let offset = (linesEditor.string as NSString).range(of: text).location
+    let font = linesEditor.textStorage!.attribute(.font, at: offset, effectiveRange: nil) as! NSFont
+    return NSFontManager.shared.traits(of: font)
+}
+func listIndent(_ text: String) -> CGFloat {
+    let offset = (linesEditor.string as NSString).range(of: text).location
+    return (linesEditor.textStorage!.attribute(.paragraphStyle, at: offset, effectiveRange: nil) as? NSParagraphStyle)?.headIndent ?? 0
+}
+let pasteBoard = NSPasteboard.withUniqueName()
+defer { pasteBoard.releaseGlobally() }
+pasteBoard.setString("intro\n# Inserted\n- Pasted", forType: .string)
+linesEditor.setSelectedRange((linesEditor.string as NSString).range(of: "Heading"))
+precondition(linesEditor.readSelection(from: pasteBoard))
+precondition(lineTraits("Inserted").contains(.boldFontMask) && listIndent("Pasted") > 0)
+precondition(lineTraits("bold").contains(.boldFontMask) && lineTraits("italic").contains(.italicFontMask))
+linesEditor.breakUndoCoalescing()
+RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+let breakRange = (linesEditor.string as NSString).range(of: "\n- Pasted")
+linesEditor.insertText("", replacementRange: NSRange(location: breakRange.location, length: 1))
+precondition(lineTraits("Pasted").contains(.boldFontMask) && listIndent("Pasted") == 0)
+RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+linesEditor.undoManager?.undo()
+precondition(linesEditor.string.contains("\n- Pasted") && listIndent("Pasted") > 0 && !lineTraits("Pasted").contains(.boldFontMask))
+linesEditor.undoManager?.redo()
+precondition(lineTraits("Pasted").contains(.boldFontMask) && listIndent("Pasted") == 0)
+linesEditor.setSelectedRange(NSRange(location: 0, length: 2))
+linesEditor.insertText("", replacementRange: linesEditor.selectedRange())
+precondition(!lineTraits("intro").contains(.boldFontMask) && linesPanel.title == "intro")
+linesPanel.performClose(nil)
+print("Incremental formatting handles multiline paste, merged lines, Undo and heading removal.")

@@ -79,7 +79,7 @@ private final class NotePanel: NSPanel {
     }
 }
 
-final class FloatingNote: NSObject, NSTextViewDelegate, NSWindowDelegate {
+final class FloatingNote: NSObject, NSTextViewDelegate, NSTextStorageDelegate, NSWindowDelegate {
     static let title = "Raycast Notes"
     static let createTitle = "Create Note"
     static let dailyTitle = "Create Daily Note"
@@ -97,6 +97,7 @@ final class FloatingNote: NSObject, NSTextViewDelegate, NSWindowDelegate {
     let library: NoteLibrary
     var requestBrowse: (() -> Void)?
     private var opened: URL?
+    private var editedCharacters: NSRange?
     private var dirty = false
     private var saveTimer: Timer?
     private static let saveDelay: TimeInterval = 0.35
@@ -162,8 +163,14 @@ final class FloatingNote: NSObject, NSTextViewDelegate, NSWindowDelegate {
         editor.textContainerInset = NSSize(width: Self.inset, height: Self.inset)
         editor.setAccessibilityLabel("Markdown note")
         editor.delegate = self
+        editor.textStorage?.delegate = self
         editor.frame = NSRect(origin: .zero, size: scroll.contentSize)
         scroll.documentView = editor
+        if let manager = editor.undoManager {
+            for event in [Notification.Name.NSUndoManagerDidUndoChange, Notification.Name.NSUndoManagerDidRedoChange] {
+                NotificationCenter.default.addObserver(self, selector: #selector(historyEdited), name: event, object: manager)
+            }
+        }
         panel.center()
     }
 
@@ -227,6 +234,7 @@ final class FloatingNote: NSObject, NSTextViewDelegate, NSWindowDelegate {
             editor.setSelectedRange(NSRange(location: 0, length: 0))
             opened = url
             format()
+            editedCharacters = nil
         }
         displayPin(try library.pinnedAt(url) != nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -235,16 +243,29 @@ final class FloatingNote: NSObject, NSTextViewDelegate, NSWindowDelegate {
         return true
     }
 
-    private func format() {
+    func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions, range editedRange: NSRange, changeInLength delta: Int) {
+        guard editedMask.contains(.editedCharacters) else { return }
+        editedCharacters = editedCharacters == nil ? editedRange : NSRange(location: 0, length: textStorage.length)
+    }
+
+    private func format(_ edit: NSRange? = nil) {
         guard let storage = editor.textStorage else { return }
-        panel.title = NoteDocument.title(for: editor.string)
-        let source = editor.string as NSString
+        let source = storage.mutableString
+        let region: NSRange
+        if let edit {
+            let lower = max(0, edit.location - 1)
+            let upper = min(source.length, NSMaxRange(edit) + 1)
+            region = source.lineRange(for: NSRange(location: lower, length: upper - lower))
+        } else {
+            region = NSRange(location: 0, length: source.length)
+        }
+        if region.location == 0 { panel.title = NoteDocument.title(for: editor.string) }
         storage.beginEditing()
         let body = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        storage.removeAttribute(.paragraphStyle, range: NSRange(location: 0, length: source.length))
-        storage.addAttributes([.font: body, .foregroundColor: NSColor.textColor], range: NSRange(location: 0, length: source.length))
-        var offset = 0
-        while offset < source.length {
+        storage.removeAttribute(.paragraphStyle, range: region)
+        storage.addAttributes([.font: body, .foregroundColor: NSColor.textColor], range: region)
+        var offset = region.location
+        while offset < NSMaxRange(region) {
             let range = source.lineRange(for: NSRange(location: offset, length: 0))
             let line = source.substring(with: range)
             let depth = line.prefix { $0 == "#" }.count
@@ -263,9 +284,16 @@ final class FloatingNote: NSObject, NSTextViewDelegate, NSWindowDelegate {
         editor.typingAttributes = [.font: body, .foregroundColor: NSColor.textColor]
     }
 
-    func textDidChange(_ notification: Notification) {
+    @objc private func historyEdited() {
+        if editedCharacters != nil { finishEditing() }
+    }
+
+    func textDidChange(_ notification: Notification) { finishEditing() }
+
+    private func finishEditing() {
         dirty = true
-        format()
+        format(editedCharacters)
+        editedCharacters = nil
         saveTimer?.invalidate()
         saveTimer = Timer.scheduledTimer(withTimeInterval: Self.saveDelay, repeats: false) { [weak self] _ in _ = self?.save() }
     }
