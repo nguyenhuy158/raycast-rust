@@ -194,8 +194,11 @@ final class FileSearch {
                 self.gather(term, includeContent: false, supplemental: candidates, completion: completion)
                 return
             }
-            let names = Set(candidates.map(\.url))
-            let combined = candidates + (supplemental ?? []).filter { !names.contains($0.url) }
+            var combined = candidates
+            if let supplemental {
+                let names = Set(candidates.map(\.url))
+                combined += supplemental.filter { !names.contains($0.url) }
+            }
             let files = Self.ranked(combined, term: term)
             self.cancel()
             completion(files, files.isEmpty ? "No matching files in Spotlight" : nil)

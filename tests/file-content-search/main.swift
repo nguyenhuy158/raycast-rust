@@ -21,3 +21,14 @@ precondition(!literal.evaluate(with: body))
 search.contentSearchEnabled = false
 precondition(!enabled.contentSearchEnabled)
 print("File Content Search preferences, literal query and Spotlight attribute matches passed.")
+
+_ = NSApplication.shared
+let controls = FileContentSearchSettings()
+controls.checkCoverage([])
+let toggle = controls.arrangedSubviews.compactMap { $0 as? NSButton }.first!
+let coverage = controls.arrangedSubviews.compactMap { $0 as? NSTextField }.first!
+let deadline = Date().addingTimeInterval(3)
+while coverage.stringValue.contains("Checking") && Date() < deadline {
+    RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+}
+precondition(!toggle.isEnabled && coverage.stringValue.contains("no indexed items"))
