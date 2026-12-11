@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 enum FileViewer {
     static let preferenceKey = "NSFileViewer"
@@ -21,6 +22,7 @@ struct FoundFile {
     let kind: String
     let size: Int64?
     let modified: Date?
+    let lastUsed: Date?
 
     var metadata: String {
         var parts = [kind]
@@ -29,25 +31,92 @@ struct FoundFile {
         return parts.joined(separator: " · ")
     }
 
+    init?(recentURL: URL, date: Date) {
+        guard let values = try? recentURL.resourceValues(forKeys: [.isRegularFileKey, .isHiddenKey, .localizedTypeDescriptionKey, .fileSizeKey, .contentModificationDateKey]),
+              values.isRegularFile == true, values.isHidden != true else { return nil }
+        url = recentURL
+        kind = values.localizedTypeDescription ?? "File"
+        size = values.fileSize.map(Int64.init)
+        modified = values.contentModificationDate
+        lastUsed = date
+    }
+
     init?(item: NSMetadataItem) {
         guard let path = item.value(forAttribute: NSMetadataItemPathKey) as? String else { return nil }
         url = URL(fileURLWithPath: path)
         kind = item.value(forAttribute: kMDItemKind as String) as? String ?? "File"
         size = (item.value(forAttribute: NSMetadataItemFSSizeKey) as? NSNumber)?.int64Value
+        lastUsed = item.value(forAttribute: kMDItemLastUsedDate as String) as? Date
         modified = item.value(forAttribute: NSMetadataItemFSContentChangeDateKey) as? Date
     }
 }
 
 final class FileSearch {
+    static let recentTitle = "Recently Used"
+    private static let recentKey = "openedSearchFiles"
+    private static let recentLimit = 100
+    private let defaults: UserDefaults
     private static let candidateLimit = 400
     private static let debounce: DispatchTimeInterval = .milliseconds(100)
+    private let recentQueue = DispatchQueue(label: "io.github.nguyenhuy158.raycast-rust.recent-files", qos: .userInitiated)
     private let scopes: [URL]
     private var pending: DispatchWorkItem?
     private var query: NSMetadataQuery?
     private var observer: NSObjectProtocol?
 
-    init(scopes: [URL] = [FileManager.default.homeDirectoryForCurrentUser, URL(fileURLWithPath: "/Applications")]) {
+    init(scopes: [URL] = [FileManager.default.homeDirectoryForCurrentUser, URL(fileURLWithPath: "/Applications")], defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         self.scopes = scopes
+    }
+
+    private var opened: [String: Date] {
+        defaults.dictionary(forKey: Self.recentKey) as? [String: Date] ?? [:]
+    }
+
+    private func visible(_ url: URL) -> Bool {
+        !url.pathComponents.contains { $0.hasPrefix(".") } && scopes.contains {
+            url.pathComponents.starts(with: $0.standardizedFileURL.pathComponents)
+        }
+    }
+
+    func recordOpen(_ url: URL, at date: Date = Date()) {
+        let url = url.standardizedFileURL
+        guard visible(url), FoundFile(recentURL: url, date: date) != nil else { return }
+        var dates = opened
+        dates[url.path] = date
+        let latest = dates.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(Self.recentLimit)
+        defaults.set(Dictionary(uniqueKeysWithValues: latest.map { ($0.key, $0.value) }), forKey: Self.recentKey)
+    }
+
+    func recents(_ indexed: [FoundFile], opened: [String: Date]) -> [FoundFile] {
+        var files = [URL: FoundFile]()
+        for (path, date) in opened {
+            let url = URL(fileURLWithPath: path).standardizedFileURL
+            if visible(url) { files[url] = FoundFile(recentURL: url, date: date) }
+        }
+        for item in indexed {
+            let url = item.url.standardizedFileURL
+            guard visible(url), let date = item.lastUsed, date > (files[url]?.lastUsed ?? .distantPast),
+                  let current = FoundFile(recentURL: url, date: date) else { continue }
+            files[url] = current
+        }
+        return Array(files.values.sorted {
+            if $0.lastUsed == $1.lastUsed { return $0.url.path < $1.url.path }
+            return ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast)
+        }.prefix(Self.recentLimit))
+    }
+
+    private func finishRecents(_ indexed: [FoundFile], request: NSMetadataQuery, emptyMessage: String, completion: @escaping ([FoundFile], String?) -> Void) {
+        let snapshot = opened
+        recentQueue.async { [weak self] in
+            guard let self else { return }
+            let files = self.recents(indexed, opened: snapshot)
+            DispatchQueue.main.async {
+                guard self.query === request else { return }
+                self.cancel()
+                completion(files, files.isEmpty ? emptyMessage : nil)
+            }
+        }
     }
 
     func cancel() {
@@ -62,11 +131,16 @@ final class FileSearch {
     func find(_ text: String, completion: @escaping ([FoundFile], String?) -> Void) {
         cancel()
         let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { completion([], "Type a file or folder name"); return }
+        let recent = term.isEmpty
         let request = NSMetadataQuery()
         request.searchScopes = scopes
-        request.predicate = NSPredicate(format: "%K CONTAINS[cd] %@", NSMetadataItemFSNameKey, term)
-        request.sortDescriptors = [NSSortDescriptor(key: NSMetadataItemFSNameKey, ascending: true)]
+        if recent {
+            request.predicate = NSPredicate(format: "%K > %@ AND %K == %@", kMDItemLastUsedDate as String, Date.distantPast as NSDate, kMDItemContentTypeTree as String, UTType.data.identifier)
+            request.sortDescriptors = [NSSortDescriptor(key: kMDItemLastUsedDate as String, ascending: false)]
+        } else {
+            request.predicate = NSPredicate(format: "%K CONTAINS[cd] %@", NSMetadataItemFSNameKey, term)
+            request.sortDescriptors = [NSSortDescriptor(key: NSMetadataItemFSNameKey, ascending: true)]
+        }
         query = request
         observer = NotificationCenter.default.addObserver(forName: .NSMetadataQueryDidFinishGathering, object: request, queue: .main) { [weak self, weak request] _ in
             guard let self, let request, self.query === request else { return }
@@ -75,13 +149,20 @@ final class FileSearch {
             let candidates = indices.compactMap { index in
                 (request.result(at: index) as? NSMetadataItem).flatMap(FoundFile.init)
             }
+            if recent {
+                self.finishRecents(candidates, request: request, emptyMessage: "No recently used files", completion: completion)
+                return
+            }
             let files = rankFilePaths(paths: candidates.map { $0.url.path }, query: term).map { candidates[Int($0)] }
             self.cancel()
             completion(files, files.isEmpty ? "No matching files in Spotlight" : nil)
         }
         let work = DispatchWorkItem { [weak self, weak request] in
             guard let self, let request, self.query === request else { return }
-            if !request.start() { self.cancel(); completion([], "Spotlight search is unavailable") }
+            if !request.start() {
+                if recent { self.finishRecents([], request: request, emptyMessage: "Spotlight search is unavailable", completion: completion) }
+                else { self.cancel(); completion([], "Spotlight search is unavailable") }
+            }
         }
         pending = work
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.debounce, execute: work)
