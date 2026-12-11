@@ -310,6 +310,80 @@ final class ClipboardHistory {
     private var previousForeground: String?
     private(set) var excludedApplications: [String]
     private var excludedIDs: Set<String>
+    enum Retention: String, CaseIterable {
+        case session = "Current Session"
+        case day = "1 Day"
+        case week = "1 Week"
+        case month = "1 Month"
+        case quarter = "3 Months"
+        case halfYear = "6 Months"
+        case year = "1 Year"
+        case unlimited = "Unlimited"
+
+        static let title = "Keep history for"
+        fileprivate static let key = "clipboardCaptureRetention"
+
+        func expiration(of entry: ClipboardEntry) -> Date? {
+            guard !entry.isDurable, let copied = entry.copiedAt else { return nil }
+            let span: DateComponents
+            switch self {
+            case .day: span = DateComponents(day: 1)
+            case .week: span = DateComponents(day: 7)
+            case .month: span = DateComponents(month: 1)
+            case .quarter: span = DateComponents(month: 3)
+            case .halfYear: span = DateComponents(month: 6)
+            case .year: span = DateComponents(year: 1)
+            case .session, .unlimited: return nil
+            }
+            return Calendar.current.date(byAdding: span, to: copied)
+        }
+    }
+
+    private(set) var retention: Retention
+    private let now: () -> Date
+    private var expirationTimer: Timer?
+    private static let expirationRetryDelay: TimeInterval = 60
+
+    func setRetention(_ policy: Retention) throws {
+        guard policy != retention else { return }
+        let kept = retaining(entries, policy: policy)
+        try storeDurable(kept, policy: policy)
+        defaults.set(policy.rawValue, forKey: Retention.key)
+        retention = policy
+        entries = kept
+        changed?()
+    }
+
+    private func retaining(_ items: [ClipboardEntry], policy: Retention) -> [ClipboardEntry] {
+        let date = now()
+        return items.filter { policy.expiration(of: $0).map { $0 > date } ?? true }
+    }
+
+    private func scheduleExpiration(after interval: TimeInterval) {
+        expirationTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in self?.expireCaptures() }
+    }
+
+    private func scheduleExpiration() {
+        expirationTimer?.invalidate()
+        expirationTimer = nil
+        guard retention != .session, retention != .unlimited,
+              let next = entries.compactMap(retention.expiration).min() else { return }
+        scheduleExpiration(after: max(0, next.timeIntervalSince(now())))
+    }
+
+    func expireCaptures() {
+        let kept = retaining(entries, policy: retention)
+        guard kept.count != entries.count else { scheduleExpiration(); return }
+        do { try storeDurable(kept) }
+        catch {
+            expirationTimer?.invalidate()
+            scheduleExpiration(after: Self.expirationRetryDelay)
+            return
+        }
+        entries = kept
+        changed?()
+    }
+
     enum PrimaryAction: String, CaseIterable {
         case paste = "Paste to Active App"
         case copy = "Copy to Clipboard"
@@ -371,14 +445,17 @@ final class ClipboardHistory {
         didSet {
             updateDisplayOrder()
             updateImageIndex()
+            scheduleExpiration()
         }
     }
     var changed: (() -> Void)?
     var active: Bool { timer != nil }
 
     init(board: NSPasteboard = .general, archive: URL, defaults: UserDefaults = .standard, imageIndexQueue: OperationQueue = OperationQueue(),
-         foreground: @escaping () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }) {
+         now: @escaping () -> Date = Date.init, foreground: @escaping () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }) {
         self.defaults = defaults
+        self.now = now
+        retention = defaults.string(forKey: Retention.key).flatMap(Retention.init(rawValue:)) ?? .session
         self.foreground = foreground
         self.imageIndexQueue = imageIndexQueue
         imageIndexQueue.qualityOfService = .utility
@@ -389,7 +466,8 @@ final class ClipboardHistory {
         self.archive = archive
         observed = board.changeCount
         do {
-            entries = try PropertyListDecoder().decode([ClipboardEntry].self, from: Data(contentsOf: archive))
+            let saved = try PropertyListDecoder().decode([ClipboardEntry].self, from: Data(contentsOf: archive))
+            entries = retention == .session ? saved.filter(\.isDurable) : saved
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             entries = []
         } catch {
@@ -398,6 +476,7 @@ final class ClipboardHistory {
         }
         updateDisplayOrder()
         updateImageIndex()
+        if retention != .session && retention != .unlimited { expireCaptures() }
     }
 
     private func updateDisplayOrder() {
@@ -555,7 +634,7 @@ final class ClipboardHistory {
         previousForeground = nil
     }
 
-    deinit { stop() }
+    deinit { expirationTimer?.invalidate(); stop() }
 
     func capture() {
         let version = board.changeCount
@@ -571,7 +650,7 @@ final class ClipboardHistory {
             newest = next.remove(at: index)
         }
         newest.sourceApplicationName = source
-        let copied = Date()
+        let copied = now()
         newest.copiedAt = copied
         let followsPromotion = latestDisplayDate >= copied && entries.contains { $0.lastUsedAt != nil }
         newest.lastUsedAt = followsPromotion ? nextDisplayDate(copied) : nil
@@ -589,7 +668,7 @@ final class ClipboardHistory {
             return true
         }
         let result = next.filter(\.pinned) + retained
-        if newest.isDurable {
+        if newest.isDurable || retention != .session {
             do { try storeDurable(result) } catch { return }
         }
         entries = result
@@ -610,7 +689,7 @@ final class ClipboardHistory {
         var next = entries
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         next[index].customName = trimmed.isEmpty ? nil : trimmed
-        if next[index].isDurable { try storeDurable(next) }
+        if next[index].isDurable || retention != .session { try storeDurable(next) }
         entries = next
         changed?()
     }
@@ -657,11 +736,10 @@ final class ClipboardHistory {
         edited.label = texts[0]
         var next = entries
         next[index] = edited
-        if edited.isDurable {
-            try storeDurable(next)
-        } else if next.lazy.filter({ !$0.isDurable }).reduce(0, { $0 + $1.byteCount }) > Self.byteLimit {
+        if !edited.isDurable && next.lazy.filter({ !$0.isDurable }).reduce(0, { $0 + $1.byteCount }) > Self.byteLimit {
             throw EditError.tooLarge
         }
+        if edited.isDurable || retention != .session { try storeDurable(next) }
         entries = next
         changed?()
     }
@@ -742,14 +820,14 @@ final class ClipboardHistory {
         return added
     }
 
-    private func storeDurable(_ list: [ClipboardEntry]) throws {
+    private func storeDurable(_ list: [ClipboardEntry], policy: Retention? = nil) throws {
         if let archiveReadError { throw archiveReadError }
         let directory = archive.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                attributes: [.posixPermissions: 0o700])
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
-        try encoder.encode(list.filter(\.isDurable)).write(to: archive, options: [.atomic])
+        try encoder.encode((policy ?? retention) == .session ? list.filter(\.isDurable) : list).write(to: archive, options: [.atomic])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path)
     }
 
@@ -789,12 +867,12 @@ final class ClipboardHistory {
         guard updatesHistoryAfterAction, let index = entries.firstIndex(where: { $0.id == id }) else { return }
         var next = entries
         next[index].lastUsedAt = nextDisplayDate(Date())
-        if next[index].isDurable {
-            try storeDurable(next)
-        } else {
+        let durable = next[index].isDurable
+        if !durable {
             let used = next.remove(at: index)
             next.insert(used, at: next.firstIndex(where: { !$0.pinned }) ?? next.endIndex)
         }
+        if durable || retention != .session { try storeDurable(next) }
         entries = next
         changed?()
     }
