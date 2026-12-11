@@ -1034,6 +1034,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 items.append((Schedule.createTitle, #selector(showCalendarEditor)))
                 items.append((Schedule.selectTitle, #selector(chooseCalendars)))
                 items.append((schedule.remindersEnabled ? Schedule.hideReminder : Schedule.showReminder, #selector(toggleRootReminder)))
+                items.append((Schedule.reminderOptionsTitle, #selector(configureRootReminder)))
                 items.append((calendarMenu.enabled ? CalendarMenu.hideTitle : CalendarMenu.showTitle, #selector(toggleCalendarMenu)))
             }
             items.append(("Refresh Schedule", #selector(refreshSchedule)))
@@ -1516,6 +1517,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         calendarMenu.setEnabled(false)
         schedule.disable()
     }
+    @objc private func configureRootReminder() { CalendarForms.reminderOptions(in: panel, schedule: schedule) }
     @objc private func toggleRootReminder() { schedule.remindersEnabled.toggle() }
     @objc private func toggleCalendarMenu() { calendarMenu.setEnabled(!calendarMenu.enabled) }
 
