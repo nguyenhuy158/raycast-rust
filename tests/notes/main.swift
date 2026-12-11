@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import ImageIO
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
@@ -107,3 +108,42 @@ let firstPin = try reopened.library.pinnedURLs().first
 let firstResult = try reopened.library.documents().first
 precondition(firstPin?.standardizedFileURL == daily.url.standardizedFileURL && firstResult?.url.standardizedFileURL == daily.url.standardizedFileURL && firstResult?.matches("Keep this text") == true)
 print("Daily note follows local midnight, uses the regional heading and preserves edits, pins, search and last selection")
+
+let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4096, pixelsHigh: 2,
+    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+let png = bitmap.representation(using: .png, properties: [:])!
+let source = CGImageSourceCreateWithData(png as CFData, nil)!
+let attachment = try NoteImages.save(source, beside: file)
+let adjacent = NSMutableAttributedString(attributedString: attachment)
+adjacent.append(attachment)
+let imageNote = fixture.appendingPathComponent("adjacent-images.md")
+try NoteImages.markdown(adjacent).write(to: imageNote, atomically: true, encoding: .utf8)
+let diskText = try String(contentsOf: imageNote, encoding: .utf8)
+let assetPath = diskText.components(separatedBy: "(")[1].components(separatedBy: ")")[0]
+let storedSource = CGImageSourceCreateWithURL(fixture.appendingPathComponent(assetPath) as CFURL, nil)!
+let storedProperties = CGImageSourceCopyPropertiesAtIndex(storedSource, 0, nil)! as NSDictionary
+precondition(storedProperties[kCGImagePropertyPixelWidth] as? Int == bitmap.pixelsWide)
+let restoredImages = NoteImages.display(diskText, beside: imageNote)
+precondition(restoredImages.length == 2)
+for position in 0..<restoredImages.length {
+    precondition(restoredImages.attribute(.attachment, at: position, effectiveRange: nil) is NSTextAttachment)
+}
+print("Two adjacent copies of an image survive a Markdown file round trip.")
+
+let pastedFile = fixture.appendingPathComponent("paste-test/pasted.md")
+let pasteNote = FloatingNote(url: pastedFile)
+let (pastePanel, pasteEditor) = editor(for: pasteNote)
+let privateBoard = NSPasteboard.withUniqueName()
+defer { privateBoard.releaseGlobally() }
+precondition(privateBoard.setData(png, forType: .png))
+precondition(pasteEditor.readSelection(from: privateBoard))
+precondition(pasteEditor.textStorage?.attribute(.attachment, at: 0, effectiveRange: nil) is NSTextAttachment)
+pastePanel.performClose(nil)
+let savedPaste = try String(contentsOf: pastedFile, encoding: .utf8)
+precondition(savedPaste.hasPrefix("![Image]("))
+let reopenedPaste = FloatingNote(url: pastedFile)
+let (reopenedPanel, reopenedEditor) = editor(for: reopenedPaste)
+precondition(reopenedEditor.textStorage?.attribute(.attachment, at: 0, effectiveRange: nil) is NSTextAttachment)
+reopenedPanel.performClose(nil)
+print("The native editor pastes a PNG from a private pasteboard and restores the attachment after closing.")
