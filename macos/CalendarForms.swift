@@ -71,7 +71,7 @@ enum CalendarForms {
 final class CalendarEventEditor: NSObject {
     private static let inset: CGFloat = 20
     private static let width: CGFloat = 490
-    private static let height: CGFloat = 300
+    private static let height: CGFloat = 384
     private static let fieldWidth: CGFloat = 300
     private let schedule: Schedule
     private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled], backing: .buffered, defer: false)
@@ -79,6 +79,11 @@ final class CalendarEventEditor: NSObject {
     private let calendars = NSPopUpButton()
     private let start = NSDatePicker()
     private let end = NSDatePicker()
+    private static let locationLabel = "Location"
+    private static let notesLabel = "Notes"
+    private static let notesHeight: CGFloat = 64
+    private let location = NSTextField()
+    private let notes = NSTextView()
     private let link = NSTextField()
     private let message = NSTextField(wrappingLabelWithString: "")
     private let save = NSButton()
@@ -94,6 +99,16 @@ final class CalendarEventEditor: NSObject {
         titleField.setAccessibilityLabel("Event title")
         link.placeholderString = "Optional HTTPS meeting link"
         link.setAccessibilityLabel("Meeting link")
+        location.setAccessibilityLabel(Self.locationLabel)
+        notes.setAccessibilityLabel(Self.notesLabel)
+        notes.isRichText = false
+        notes.font = .systemFont(ofSize: NSFont.systemFontSize)
+        let notesScroll = NSScrollView()
+        notesScroll.borderType = .bezelBorder
+        notesScroll.hasVerticalScroller = true
+        notesScroll.documentView = notes
+        notes.autoresizingMask = [.width]
+        notesScroll.heightAnchor.constraint(equalToConstant: Self.notesHeight).isActive = true
         calendars.setAccessibilityLabel("Destination calendar")
         for picker in [start, end] {
             picker.datePickerElements = [.yearMonthDay, .hourMinute]
@@ -113,7 +128,9 @@ final class CalendarEventEditor: NSObject {
         let grid = NSGridView(views: [
             [NSTextField(labelWithString: "Title"), titleField], [NSTextField(labelWithString: "Calendar"), calendars],
             [NSTextField(labelWithString: "Starts"), start], [NSTextField(labelWithString: "Ends"), end],
-            [NSTextField(labelWithString: "Meeting link"), link]
+            [NSTextField(labelWithString: Self.locationLabel), location],
+            [NSTextField(labelWithString: "Meeting link"), link],
+            [NSTextField(labelWithString: Self.notesLabel), notesScroll]
         ])
         grid.column(at: 0).xPlacement = .trailing
         grid.column(at: 1).xPlacement = .fill
@@ -140,6 +157,8 @@ final class CalendarEventEditor: NSObject {
         guard parent.attachedSheet == nil, schedule.access == .available else { return }
         titleField.stringValue = ""
         link.stringValue = ""
+        location.stringValue = ""
+        notes.string = ""
         start.dateValue = Date()
         end.dateValue = Calendar.current.date(byAdding: .hour, value: 1, to: start.dateValue) ?? start.dateValue
         calendars.removeAllItems()
@@ -159,7 +178,7 @@ final class CalendarEventEditor: NSObject {
     @objc private func create() {
         guard !saving, let id = calendars.selectedItem?.representedObject as? String else { return }
         do {
-            let draft = try ScheduleDraft(title: titleField.stringValue, start: start.dateValue, end: end.dateValue, calendarID: id, link: link.stringValue)
+            let draft = try ScheduleDraft(title: titleField.stringValue, start: start.dateValue, end: end.dateValue, calendarID: id, link: link.stringValue, location: location.stringValue, notes: notes.string)
             saving = true
             save.isEnabled = false
             cancel.isEnabled = false

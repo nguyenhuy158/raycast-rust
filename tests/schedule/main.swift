@@ -57,7 +57,7 @@ let settings = UserDefaults(suiteName: suite)!
 defer { settings.removePersistentDomain(forName: suite) }
 let backend = FixtureSource()
 let agenda = Schedule(defaults: settings, source: backend)
-let draft = try ScheduleDraft(title: "  Trial  ", start: start, end: start.addingTimeInterval(900), calendarID: "team", link: meet.absoluteString)
+let draft = try ScheduleDraft(title: "  Trial  ", start: start, end: start.addingTimeInterval(900), calendarID: "team", link: meet.absoluteString, location: "Studio", notes: "Agenda\nReview")
 precondition(draft.title == "Trial" && draft.meeting == meet)
 precondition((try? ScheduleDraft(title: " ", start: start, end: start, calendarID: "team", link: "")) == nil)
 precondition((try? ScheduleDraft(title: "Title", start: start, end: start, calendarID: "team", link: "")) == nil)
@@ -76,6 +76,7 @@ waitUntil { finished }
 agenda.reload()
 waitUntil { !agenda.fetching }
 precondition(agenda.matches("Trial").count == 1 && backend.drafts.count == 1)
+precondition(backend.drafts.first?.location == "Studio" && backend.drafts.first?.notes == "Agenda\nReview")
 agenda.select([])
 waitUntil { !agenda.fetching }
 precondition(agenda.matches("").isEmpty && Schedule(defaults: settings, source: backend).selected == [])
