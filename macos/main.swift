@@ -966,6 +966,30 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
     }
 
+    private func navigateResults(_ direction: Int, modifiers: NSEvent.ModifierFlags) {
+        let row = table.selectedRow
+        guard matches.indices.contains(row) else { return }
+        if modifiers == .command {
+            let sectionStarts = matches.indices.filter { index in
+                guard tableView(table, shouldSelectRow: index) else { return false }
+                return index == 0 || !tableView(table, shouldSelectRow: index - 1)
+            }
+            let current = sectionStarts.last { $0 <= row } ?? row
+            let next = direction > 0 ? sectionStarts.first { $0 > current } : sectionStarts.last { $0 < current } ?? sectionStarts.first
+            if let next { select(next) }
+            return
+        }
+        guard modifiers == .option else { select(row + direction); return }
+        let y = table.rect(ofRow: row).midY + CGFloat(direction) * table.visibleRect.height
+        var next = table.row(at: NSPoint(x: table.bounds.midX, y: y))
+        if next < 0 { next = direction > 0 ? matches.count - 1 : 0 }
+        if !tableView(table, shouldSelectRow: next) {
+            let following = next + direction
+            next = matches.indices.contains(following) ? following : next - direction
+        }
+        select(next)
+    }
+
     private func handleKey(_ key: Int) -> Bool {
         if let picker = screenshotPicker {
             if key == kVK_Escape { show(); return true }
@@ -1062,8 +1086,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case kVK_Escape:
             if windowRequest != nil || menuRequest != nil || browsingHistory || browsingEmoji || browsingSnippets || browsingQuicklinks || browsingFiles || browsingSchedule || noteSearchID != nil { show() } else { dismiss() }
         case kVK_Return, kVK_ANSI_KeypadEnter: openSelection()
-        case kVK_UpArrow: select(table.selectedRow - 1)
-        case kVK_DownArrow: select(table.selectedRow + 1)
+        case kVK_UpArrow, kVK_DownArrow:
+            let direction = key == kVK_DownArrow ? 1 : -1
+            let modifiers = NSApp.currentEvent?.modifierFlags.intersection([.command, .option, .shift, .control]) ?? []
+            navigateResults(direction, modifiers: modifiers)
         default: return false
         }
         return true
