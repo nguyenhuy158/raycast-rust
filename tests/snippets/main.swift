@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 let fixture = "snippets-tests." + UUID().uuidString
 let defaults = UserDefaults(suiteName: fixture)!
@@ -101,3 +101,24 @@ for template in [#"{date locale="en_US"}"#, #"{day locale="zz-XX"}"#, #"{time lo
     precondition(expanded(template) == template)
 }
 print("Snippet locale overrides, Unicode hour cycle, offsets and rejected combinations passed")
+
+let board = NSPasteboard.withUniqueName()
+defer { board.releaseGlobally() }
+let clipboardSnippet = Snippet(id: UUID(), name: "Pasteboard fixture", keyword: "", body: "Left {clipboard} / {clipboard} Right")
+let copiedText = "cà phê\n{uuid}"
+board.setString(copiedText, forType: .string)
+var reads = 0
+let rendered = clipboardSnippet.render {
+    reads += 1
+    return board.string(forType: .string)
+}
+precondition(reads == 1 && rendered == "Left " + copiedText + " / " + copiedText + " Right")
+precondition(clipboardSnippet.copy(to: board) && board.string(forType: .string) == rendered)
+board.clearContents()
+precondition(clipboardSnippet.render { board.string(forType: .string) } == "Left  /  Right")
+board.setData(Data([1]), forType: .tiff)
+precondition(clipboardSnippet.copy(to: board) && board.string(forType: .string) == "Left  /  Right")
+let unsupported = "{clipboard offset=1} {clipboard | uppercase}"
+let untouched = Snippet(id: UUID(), name: "Unsupported", keyword: "", body: unsupported)
+precondition(untouched.render { fatalError("Unexpected clipboard read") } == unsupported)
+print("Clipboard snapshot, literal text, empty/non-text removal and snapshot before copy passed")
