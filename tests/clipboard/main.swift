@@ -44,12 +44,18 @@ let renamed = ClipboardHistory(board: board, archive: archive).entries[0]
 precondition(renamed.matches("diagram", kind: .image) && !renamed.matches("diagram", kind: .file))
 precondition(renamed.matches("image", kind: nil) && renamed.items == firstImage.items)
 precondition(history.entries.map(\.kind) == [.image, .file, .link, .text])
-for (value, kind) in [("user@example.com", ClipboardKind.email), ("#00ffaa", .color), ("https://example.org", .link)] {
+for (value, kind) in [("user@example.com", ClipboardKind.email), ("#00ffaa", .color), ("https://example.org", .link),
+                      ("https://example.org/@team/release.txt", .link), ("MAILTO:user@example.com", .email)] {
     let typed = NSPasteboardItem()
     typed.setString(value, forType: .string)
     copy(typed)
     precondition(history.entries.contains { $0.matches(value, kind: kind) })
 }
+let nativeURL = NSPasteboardItem()
+let address = "https://example.org/path?contact=user@example.com"
+nativeURL.setString(address, forType: .URL)
+copy(nativeURL)
+precondition(history.entries.contains { $0.matches(address, kind: .link) })
 try loaded.rename(firstImage.id, to: "")
 precondition(loaded.entries[0].displayName == firstImage.label)
 try loaded.remove(firstImage.id)
