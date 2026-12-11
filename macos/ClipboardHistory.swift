@@ -68,6 +68,12 @@ enum ClipboardFormat: String, CaseIterable {
     }
 }
 
+enum ClipboardRecognitionMode: String, CaseIterable {
+    case fast = "Fast"
+    case accurate = "Accurate"
+    var level: VNRequestTextRecognitionLevel { self == .fast ? .fast : .accurate }
+}
+
 enum ClipboardImageText: String, CaseIterable {
     case text = "Copy Text from Image"
     case qr = "Copy Text from QR Code"
@@ -82,7 +88,7 @@ enum ClipboardImageText: String, CaseIterable {
         }
     }
 
-    func extract(from images: [Data]) throws -> String {
+    func extract(from images: [Data], mode: ClipboardRecognitionMode = .accurate) throws -> String {
         try images.flatMap { data -> [String] in
             try autoreleasepool {
                 let options: [CFString: Any] = [
@@ -98,7 +104,7 @@ enum ClipboardImageText: String, CaseIterable {
                 switch self {
                 case .text:
                     let request = VNRecognizeTextRequest()
-                    request.recognitionLevel = .accurate
+                    request.recognitionLevel = mode.level
                     try handler.perform([request])
                     return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
                 case .qr:
@@ -323,6 +329,24 @@ final class ClipboardHistory {
         get { defaults.bool(forKey: Self.plainTextPreference) }
         set { defaults.set(newValue, forKey: Self.plainTextPreference) }
     }
+    private static let recognitionPreference = "clipboardTextRecognition"
+    private static let recognitionModePreference = "clipboardRecognitionMode"
+    var recognizesImages: Bool {
+        get { defaults.object(forKey: Self.recognitionPreference) as? Bool ?? true }
+        set {
+            guard newValue != recognizesImages else { return }
+            defaults.set(newValue, forKey: Self.recognitionPreference)
+            resetImageIndex()
+        }
+    }
+    var recognitionMode: ClipboardRecognitionMode {
+        get { defaults.string(forKey: Self.recognitionModePreference).flatMap(ClipboardRecognitionMode.init(rawValue:)) ?? .accurate }
+        set {
+            guard newValue != recognitionMode else { return }
+            defaults.set(newValue.rawValue, forKey: Self.recognitionModePreference)
+            resetImageIndex()
+        }
+    }
     var recordingEnabled: Bool { defaults.bool(forKey: Self.recordingKey) }
     private static let entryLimit = 100
     private static let byteLimit = 64 * 1024 * 1024
@@ -338,6 +362,8 @@ final class ClipboardHistory {
     private var indexedText = [UUID: String]()
     private var pendingImages = [ClipboardEntry]()
     private var indexingID: UUID?
+    private var indexingTask: BlockOperation?
+    private let imageIndexQueue: OperationQueue
     private var latestDisplayDate = Date.distantPast
     private var chronologicalOrder = [Int]()
     private var displayOrder = [Int]()
@@ -350,10 +376,13 @@ final class ClipboardHistory {
     var changed: (() -> Void)?
     var active: Bool { timer != nil }
 
-    init(board: NSPasteboard = .general, archive: URL, defaults: UserDefaults = .standard,
+    init(board: NSPasteboard = .general, archive: URL, defaults: UserDefaults = .standard, imageIndexQueue: OperationQueue = OperationQueue(),
          foreground: @escaping () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }) {
         self.defaults = defaults
         self.foreground = foreground
+        self.imageIndexQueue = imageIndexQueue
+        imageIndexQueue.qualityOfService = .utility
+        imageIndexQueue.maxConcurrentOperationCount = 1
         excludedApplications = defaults.stringArray(forKey: Self.exclusionsKey) ?? Self.initialExclusions
         excludedIDs = Set(excludedApplications.map { $0.lowercased() })
         self.board = board
@@ -409,7 +438,18 @@ final class ClipboardHistory {
         }
     }
 
+    private func resetImageIndex() {
+        indexingTask?.cancel()
+        indexingTask = nil
+        indexingID = nil
+        indexedText.removeAll()
+        pendingImages.removeAll()
+        updateImageIndex()
+        changed?()
+    }
+
     private func updateImageIndex() {
+        guard recognizesImages else { return }
         let liveIDs = Set(entries.map(\.id))
         indexedText = indexedText.filter { liveIDs.contains($0.key) }
         pendingImages = entries.reversed().filter {
@@ -422,18 +462,23 @@ final class ClipboardHistory {
         guard indexingID == nil, let entry = pendingImages.popLast() else { return }
         let id = entry.id
         let images = entry.images
+        let mode = recognitionMode
+        let operation = BlockOperation()
         indexingID = id
-        DispatchQueue.global(qos: .utility).async { [weak self] in
+        indexingTask = operation
+        operation.addExecutionBlock { [weak self, weak operation] in
+            guard let operation else { return }
             var text = ""
             for image in images {
-                guard text.count < Self.indexedCharacterLimit else { break }
-                guard let recognized = try? ClipboardImageText.text.extract(from: [image]), !recognized.isEmpty else { continue }
+                guard !operation.isCancelled, text.count < Self.indexedCharacterLimit else { break }
+                guard let recognized = try? ClipboardImageText.text.extract(from: [image], mode: mode), !recognized.isEmpty else { continue }
                 if !text.isEmpty { text.append(" ") }
                 text += recognized.prefix(Self.indexedCharacterLimit - text.count)
             }
             let recognized = text
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
+                guard let self, self.indexingTask === operation, !operation.isCancelled else { return }
+                self.indexingTask = nil
                 self.indexingID = nil
                 if self.entries.contains(where: { $0.id == id }) {
                     self.indexedText[id] = recognized
@@ -442,6 +487,7 @@ final class ClipboardHistory {
                 self.indexNextImage()
             }
         }
+        imageIndexQueue.addOperation(operation)
     }
 
     func setRecording(_ enabled: Bool) {
@@ -711,10 +757,11 @@ final class ClipboardHistory {
         guard !recognizing else { report("Image recognition in progress…"); return }
         let initialChange = board.changeCount
         let images = entry.images
+        let preference = recognitionMode
         recognizing = true
         report("Reading image…")
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try mode.extract(from: images) }
+            let result = Result { try mode.extract(from: images, mode: preference) }
             DispatchQueue.main.async {
                 self.recognizing = false
                 switch result {

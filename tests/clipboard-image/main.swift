@@ -5,7 +5,13 @@ import CoreText
 let board = NSPasteboard.withUniqueName()
 let archive = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 defer { board.releaseGlobally() }
-let history = ClipboardHistory(board: board, archive: archive)
+let suiteName = UUID().uuidString
+let defaults = UserDefaults(suiteName: suiteName)!
+defer { defaults.removePersistentDomain(forName: suiteName) }
+let history = ClipboardHistory(board: board, archive: archive, defaults: defaults)
+precondition(history.recognizesImages && history.recognitionMode == .accurate)
+history.recognitionMode = .fast
+history.recognizesImages = false
 
 func canvas() -> CGContext {
     let context = CGContext(data: nil, width: 850, height: 160, bitsPerComponent: 8, bytesPerRow: 3400,
@@ -77,7 +83,9 @@ func waitForOCR(_ source: ClipboardHistory) -> ClipboardEntry {
 }
 
 let isolatedArchive = archive.appendingPathComponent("pins.plist")
-let indexed = ClipboardHistory(board: board, archive: isolatedArchive)
+let queue = OperationQueue()
+let indexed = ClipboardHistory(board: board, archive: isolatedArchive, defaults: defaults, imageIndexQueue: queue)
+precondition(!indexed.recognizesImages && indexed.recognitionMode == .fast)
 let concealed = imageItem(context.makeImage()!)
 concealed.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
 board.clearContents()
@@ -88,13 +96,30 @@ board.clearContents()
 precondition(board.writeObjects([imageItem(context.makeImage()!)]))
 indexed.capture()
 let indexedVersion = board.changeCount
+precondition(queue.operationCount == 0 && indexed.results(matching: phrase, kind: nil).isEmpty)
+indexed.recognizesImages = true
+queue.waitUntilAllOperationsAreFinished()
+indexed.recognizesImages = false
+RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+precondition(indexed.results(matching: phrase, kind: nil).isEmpty)
+indexed.recognizesImages = true
+_ = waitForOCR(indexed)
+indexed.recognitionMode = .accurate
+precondition(indexed.results(matching: phrase, kind: nil).isEmpty)
+queue.waitUntilAllOperationsAreFinished()
+queue.isSuspended = true
+indexed.recognitionMode = .fast
+RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+precondition(indexed.results(matching: phrase, kind: nil).isEmpty)
+queue.isSuspended = false
 let searchable = waitForOCR(indexed)
 precondition(searchable.label == "Image" && indexed.results(matching: phrase, kind: .text).isEmpty)
 precondition(board.changeCount == indexedVersion)
 try indexed.togglePin(searchable.id)
-let reloaded = ClipboardHistory(board: board, archive: isolatedArchive)
+let reloaded = ClipboardHistory(board: board, archive: isolatedArchive, defaults: defaults)
+precondition(reloaded.recognizesImages && reloaded.recognitionMode == .fast)
 precondition(waitForOCR(reloaded).id == searchable.id)
 try reloaded.remove(searchable.id)
 precondition(reloaded.results(matching: phrase, kind: nil).isEmpty)
 try FileManager.default.removeItem(at: archive)
-print("Automatic image OCR search, filters, exclusions, pin reload and deletion passed")
+print("Fast/Accurate OCR indexing, stale completion rejection, toggle persistence, filters, exclusions, pin reload and deletion passed")

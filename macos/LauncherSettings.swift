@@ -10,7 +10,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private static let invalidHint = "Include Control, Option or Command, or press a function key."
     private static let inset: CGFloat = 22
     private static let spacing: CGFloat = 12
-    private static let size = NSSize(width: 490, height: 500)
+    private static let size = NSSize(width: 490, height: 540)
     private let focusStore: FocusStore
     private let focusSnooze = NSPopUpButton()
     private let restoreHiddenApps = NSButton(checkboxWithTitle: FocusStore.restoreTitle, target: nil, action: nil)
@@ -21,6 +21,10 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private let updateHistory = NSButton(checkboxWithTitle: LauncherSettings.updateHistoryLabel, target: nil, action: nil)
     static let plainTextLabel = "Prefer pasting as plain text"
     private let plainText = NSButton(checkboxWithTitle: LauncherSettings.plainTextLabel, target: nil, action: nil)
+    private static let recognitionTitle = "Text Recognition"
+    private static let recognitionModeTitle = "Recognition Mode"
+    private let recognition = NSButton(checkboxWithTitle: LauncherSettings.recognitionTitle, target: nil, action: nil)
+    private let recognitionMode = NSPopUpButton()
     private let primaryAction = NSPopUpButton()
     private let exclusions = NSPopUpButton()
     private let removeExclusion = NSButton(title: "Remove", target: nil, action: nil)
@@ -79,6 +83,13 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         plainText.state = history.prefersPlainText ? .on : .off
         plainText.target = self
         plainText.action = #selector(changePlainText)
+        recognition.target = self
+        recognition.action = #selector(changeRecognition)
+        recognitionMode.addItems(withTitles: ClipboardRecognitionMode.allCases.map(\.rawValue))
+        recognitionMode.setAccessibilityLabel(Self.recognitionModeTitle)
+        recognitionMode.target = self
+        recognitionMode.action = #selector(changeRecognitionMode)
+        let recognitionRow = NSStackView(views: [recognition, NSTextField(labelWithString: Self.recognitionModeTitle), recognitionMode])
         let primaryLabel = ClipboardHistory.PrimaryAction.label
         primaryAction.addItems(withTitles: ClipboardHistory.PrimaryAction.allCases.map(\.rawValue))
         primaryAction.selectItem(withTitle: history.primaryAction.rawValue)
@@ -114,7 +125,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         restoreHiddenApps.state = focusStore.restoresHiddenApps ? .on : .off
         restoreHiddenApps.target = self
         restoreHiddenApps.action = #selector(changeRestoreHiddenApps)
-        let stack = NSStackView(views: [row, hint, commandRow, recordingRow, excludedLabel, excludeRow, sourceHint, primaryRow, plainText, updateHistory, timeoutRow, newline, snoozeRow, restoreHiddenApps])
+        let stack = NSStackView(views: [row, hint, commandRow, recordingRow, recognitionRow, excludedLabel, excludeRow, sourceHint, primaryRow, plainText, updateHistory, timeoutRow, newline, snoozeRow, restoreHiddenApps])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = Self.spacing
@@ -146,6 +157,16 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         didChange()
     }
 
+    @objc private func changeRecognition() {
+        history.recognizesImages = recognition.state == .on
+        refreshClipboard()
+    }
+
+    @objc private func changeRecognitionMode() {
+        guard let title = recognitionMode.titleOfSelectedItem, let mode = ClipboardRecognitionMode(rawValue: title) else { return }
+        history.recognitionMode = mode
+    }
+
     @objc private func changeUpdateHistory() { history.updatesHistoryAfterAction = updateHistory.state == .on }
 
     @objc private func changePlainText() { history.prefersPlainText = plainText.state == .on }
@@ -157,6 +178,9 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     @objc private func changeNewline() { sequence.appendNewline = newline.state == .on }
 
     func refreshClipboard() {
+        recognition.state = history.recognizesImages ? .on : .off
+        recognitionMode.selectItem(withTitle: history.recognitionMode.rawValue)
+        recognitionMode.isEnabled = history.recognizesImages
         clipboardRecording.state = history.active ? .on : .off
         clipboardStatus.stringValue = history.active ? "Recording" : "Paused"
         let selected = exclusions.titleOfSelectedItem
