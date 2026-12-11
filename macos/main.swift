@@ -2238,7 +2238,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private func copySnippetValue() -> Bool {
         guard case let .snippet(item) = selectedResult else { return false }
-        let copied = item.copy(to: .general, history: history.snippetHistory)
+        let copied = item.copy(to: .general, references: snippetLibrary.items, history: history.snippetHistory)
         footer.stringValue = copied ? "Snippet copied" : "Copy failed"
         return copied
     }
