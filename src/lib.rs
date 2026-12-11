@@ -153,6 +153,21 @@ fn emoji_keywords() -> &'static std::collections::HashMap<&'static str, &'static
     })
 }
 
+fn unicode_symbols() -> &'static Vec<(&'static str, &'static str, &'static str)> {
+    static CATALOG: std::sync::OnceLock<Vec<(&str, &str, &str)>> = std::sync::OnceLock::new();
+    CATALOG.get_or_init(|| {
+        include_str!("../data/emoji/symbols.tsv")
+            .lines()
+            .filter_map(|line| {
+                let (glyph, description) = line.split_once('\t')?;
+                let (name, aliases) = description.split_once('\t').unwrap_or((description, ""));
+                (emojis::get(glyph).is_none_or(|emoji| emoji.as_str() != glyph))
+                    .then_some((glyph, name, aliases))
+            })
+            .collect()
+    })
+}
+
 #[uniffi::export]
 pub fn search_emoji(query: String) -> Vec<EmojiMatch> {
     let term = query.trim().trim_matches(':').to_lowercase();
@@ -178,16 +193,40 @@ pub fn search_emoji(query: String) -> Vec<EmojiMatch> {
             } else {
                 return None;
             };
-            Some((score, emoji))
+            Some((
+                score,
+                emoji.as_str(),
+                emoji.name(),
+                emoji_group(emoji.group()),
+            ))
         })
         .collect();
-    matches.sort_by_key(|(score, _)| *score);
+    let symbol_term = query.trim().to_lowercase();
+    let group = emoji_group(emojis::Group::Symbols);
+    for &(glyph, name, aliases) in unicode_symbols() {
+        let score = if glyph == symbol_term || name == symbol_term {
+            0
+        } else if name.starts_with(&symbol_term)
+            || aliases.split(" | ").any(|alias| alias == symbol_term)
+        {
+            1
+        } else if name.contains(&symbol_term)
+            || aliases.contains(&symbol_term)
+            || group.eq_ignore_ascii_case(&symbol_term)
+        {
+            2
+        } else {
+            continue;
+        };
+        matches.push((score, glyph, name, group));
+    }
+    matches.sort_by_key(|(score, ..)| *score);
     matches
         .into_iter()
-        .map(|(_, emoji)| EmojiMatch {
-            glyph: emoji.as_str().to_owned(),
-            group: emoji_group(emoji.group()).to_owned(),
-            name: emoji.name().to_owned(),
+        .map(|(_, glyph, name, group)| EmojiMatch {
+            glyph: glyph.to_owned(),
+            group: group.to_owned(),
+            name: name.to_owned(),
         })
         .collect()
 }
@@ -195,6 +234,25 @@ pub fn search_emoji(query: String) -> Vec<EmojiMatch> {
 #[cfg(test)]
 mod emoji_tests {
     use super::*;
+
+    #[test]
+    fn searches_unicode_names_glyphs_and_aliases() {
+        for (query, glyph) in [
+            ("RIGHTWARDS ARROW", "→"),
+            ("plus minus", "±"),
+            ("≠", "≠"),
+            ("place of interest sign", "⌘"),
+            ("EM DASH", "—"),
+        ] {
+            let found = search_emoji(query.into());
+            assert_eq!(found[0].glyph, glyph);
+            assert_eq!(found[0].group, "Symbols");
+        }
+        let catalog = search_emoji(String::new());
+        let unique: std::collections::HashSet<_> = catalog.iter().map(|item| &item.glyph).collect();
+        assert_eq!(unique.len(), catalog.len());
+        assert!(emoji_tones("±".into()).is_empty());
+    }
 
     #[test]
     fn finds_named_and_aliased_emoji() {

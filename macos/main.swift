@@ -865,7 +865,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if let calculatorStatus { footer.stringValue = calculatorStatus }
         if browsingEmoji {
             section.stringValue = "Results  " + String(matches.count)
-            footer.stringValue = matches.isEmpty ? "No matching emoji" : (canInsert ? "Return to insert · Esc to go back" : "Copy, then paste in your destination app")
+            footer.stringValue = matches.isEmpty ? "No matching emoji or symbols" : (canInsert ? "Return to insert · Esc to go back" : "Copy, then paste in your destination app")
         }
         if browsingSnippets {
             section.stringValue = Snippet.searchTitle
@@ -2016,7 +2016,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if case .emojiCommand = selectedResult {
             browsingEmoji = true
             field.stringValue = ""
-            field.placeholderString = "Search emoji by name or shortcode…"
+            field.placeholderString = "Search emoji or symbols…"
             refresh()
             return
         }
