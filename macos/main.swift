@@ -1621,7 +1621,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             footer.stringValue = "Could not convert this entry"
             return
         }
-        pasteIntoTarget()
+        finishClipboardAction(.paste, entry: entry)
     }
 
     @objc private func filterClipboard() { refresh() }
@@ -1671,10 +1671,18 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private func performClipboardAction(_ action: ClipboardHistory.PrimaryAction) {
         guard let entry = selectedClip else { return }
         guard history.restore(entry, for: action) else { footer.stringValue = "Copy failed"; return }
+        finishClipboardAction(action, entry: entry)
+    }
+
+    private func finishClipboardAction(_ action: ClipboardHistory.PrimaryAction, entry: ClipboardEntry) {
+        let failedToUpdate: Bool
+        do { try history.recordAction(on: entry.id); failedToUpdate = false }
+        catch { failedToUpdate = true }
         switch action {
         case .copy: footer.stringValue = "Copied"
         case .paste: pasteIntoTarget()
         }
+        if failedToUpdate { footer.stringValue += " · Could not save history order" }
     }
 
     @objc private func quickLookFile() {

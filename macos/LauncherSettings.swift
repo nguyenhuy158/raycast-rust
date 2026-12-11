@@ -17,6 +17,8 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private let history: ClipboardHistory
     private let clipboardRecording = NSButton(checkboxWithTitle: "Record clipboard history", target: nil, action: nil)
     private let clipboardStatus = NSTextField(labelWithString: "")
+    static let updateHistoryLabel = "Update history after action"
+    private let updateHistory = NSButton(checkboxWithTitle: LauncherSettings.updateHistoryLabel, target: nil, action: nil)
     static let plainTextLabel = "Prefer pasting as plain text"
     private let plainText = NSButton(checkboxWithTitle: LauncherSettings.plainTextLabel, target: nil, action: nil)
     private let primaryAction = NSPopUpButton()
@@ -71,6 +73,9 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         let sourceHint = NSTextField(wrappingLabelWithString: "Checks the source app when supplied and the frontmost app at capture. Background copies can have no source.")
         sourceHint.textColor = .secondaryLabelColor
         sourceHint.preferredMaxLayoutWidth = Self.size.width - Self.inset * 2
+        updateHistory.state = history.updatesHistoryAfterAction ? .on : .off
+        updateHistory.target = self
+        updateHistory.action = #selector(changeUpdateHistory)
         plainText.state = history.prefersPlainText ? .on : .off
         plainText.target = self
         plainText.action = #selector(changePlainText)
@@ -109,7 +114,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         restoreHiddenApps.state = focusStore.restoresHiddenApps ? .on : .off
         restoreHiddenApps.target = self
         restoreHiddenApps.action = #selector(changeRestoreHiddenApps)
-        let stack = NSStackView(views: [row, hint, commandRow, recordingRow, excludedLabel, excludeRow, sourceHint, primaryRow, plainText, timeoutRow, newline, snoozeRow, restoreHiddenApps])
+        let stack = NSStackView(views: [row, hint, commandRow, recordingRow, excludedLabel, excludeRow, sourceHint, primaryRow, plainText, updateHistory, timeoutRow, newline, snoozeRow, restoreHiddenApps])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = Self.spacing
@@ -140,6 +145,8 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         history.primaryAction = choice
         didChange()
     }
+
+    @objc private func changeUpdateHistory() { history.updatesHistoryAfterAction = updateHistory.state == .on }
 
     @objc private func changePlainText() { history.prefersPlainText = plainText.state == .on }
 
