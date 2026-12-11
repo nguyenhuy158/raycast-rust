@@ -33,6 +33,12 @@ func expanded(_ body: String) -> String {
 precondition(expanded(#"🗓 {day format="EEEE"} {datetime offset="+1d +30m" format="yyyy-MM-dd HH:mm Z"}"#) == "🗓 Saturday 2026-03-08 13:00 -0700")
 precondition(expanded(#"{time format="HH:mm" offset=-1h} {date offset="+1M -2d" format="MM-dd"}"#) == "11:30 04-05")
 for template in ["{day}", "{time}", "{datetime}"] { precondition(expanded(template) != template && !expanded(template).isEmpty) }
+precondition(expanded(#"{date format="MMMM d" | uppercase | percent-encode}"#) == "MARCH%207")
+precondition(expanded(#"{day locale="fr-FR" offset=+1d | uppercase}"#) == "DIMANCHE")
+precondition(expanded(#"{datetime format="MMM d HH:mm" | lowercase}"#) == "mar 7 12:30")
+precondition(expanded(#"{time format="HH:mm" | json-stringify}"#) == #""12:30""#)
+let lowercaseIdentifier = expanded("{uuid | lowercase}")
+precondition(UUID(uuidString: lowercaseIdentifier) != nil && lowercaseIdentifier == lowercaseIdentifier.lowercased())
 let identifiers = expanded("{uuid} {uuid}").split(separator: " ").map(String.init)
 precondition(identifiers.count == 2 && identifiers[0] != identifiers[1] && identifiers.allSatisfy { UUID(uuidString: $0) != nil })
 for invalid in [#"{uuid format="x"}"#, "{time offset=+ 1h}", #"{date format="MM" format="dd"}"#, "{date offset=+999999999999y}"] {
@@ -118,7 +124,7 @@ board.clearContents()
 precondition(clipboardSnippet.render(clipboard: { board.string(forType: .string) }) == "Left  /  Right")
 board.setData(Data([1]), forType: .tiff)
 precondition(clipboardSnippet.copy(to: board) && board.string(forType: .string) == "Left  /  Right")
-let unsupported = "{clipboard offset=-1} {clipboard | uppercase | unknown} {date | uppercase}"
+let unsupported = "{clipboard offset=-1} {clipboard | uppercase | unknown} {date | uppercase | unknown} {future | uppercase}"
 let untouched = Snippet(id: UUID(), name: "Unsupported", keyword: "", body: unsupported)
 precondition(untouched.render(clipboard: { fatalError("Unexpected clipboard read") }) == unsupported)
 print("Clipboard snapshot, literal text, empty/non-text removal and snapshot before copy passed")

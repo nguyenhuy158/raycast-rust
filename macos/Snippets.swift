@@ -45,8 +45,7 @@ struct Snippet: Codable, Equatable {
             guard let token = Token(rawValue: source.substring(with: match.range(withName: Field.token.rawValue))) else { continue }
             let attributes = source.substring(with: match.range(withName: Field.options.rawValue))
             let modifiers = source.substring(with: match.range(withName: Field.modifiers.rawValue))
-            guard modifiers.isEmpty || token == .clipboard,
-                  var value = Self.value(token, attributes: attributes, date: date, zone: timeZone, clipboard: snapshot, history: lookup) else { continue }
+            guard var value = Self.value(token, attributes: attributes, date: date, zone: timeZone, clipboard: snapshot, history: lookup) else { continue }
             if !value.isEmpty {
                 for name in modifiers.split(separator: PlaceholderModifier.separator) {
                     guard let modifier = PlaceholderModifier(rawValue: name.trimmingCharacters(in: .whitespaces)),
