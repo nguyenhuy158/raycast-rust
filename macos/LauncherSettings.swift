@@ -15,6 +15,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private static let rootFilesTitle = "Include Files in Root Search"
     static var includesRootFiles: Bool { UserDefaults.standard.object(forKey: rootFilesPreference) as? Bool ?? true }
     private let includeRootFiles = NSButton(checkboxWithTitle: LauncherSettings.rootFilesTitle, target: nil, action: nil)
+    private let autoQuitSettings: AutoQuitSettings
     private let focusStore: FocusStore
     private let focusSnooze = NSPopUpButton()
     private let restoreHiddenApps = NSButton(checkboxWithTitle: FocusStore.restoreTitle, target: nil, action: nil)
@@ -50,9 +51,10 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private let hint = NSTextField(wrappingLabelWithString: instructions)
     private var monitor: Any?
 
-    init(binding: GlobalShortcut, commandKeys: CommandHotkeys, history: ClipboardHistory, sequence: ClipboardSequence, focusStore: FocusStore, fileSearch: FileSearch = FileSearch(), emojiDefaults: UserDefaults = .standard, didChange: @escaping () -> Void) {
+    init(binding: GlobalShortcut, commandKeys: CommandHotkeys, history: ClipboardHistory, sequence: ClipboardSequence, focusStore: FocusStore, fileSearch: FileSearch = FileSearch(), emojiDefaults: UserDefaults = .standard, autoQuit: AutoQuit = AutoQuit(), didChange: @escaping () -> Void) {
         self.emojiDefaults = emojiDefaults
         scopeSettings = FileSearchScopeSettings(search: fileSearch)
+        self.autoQuitSettings = AutoQuitSettings(autoQuit)
         self.focusStore = focusStore
         self.commandKeys = commandKeys
         self.sequence = sequence
@@ -152,7 +154,8 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         emojiPrimaryAction.setAccessibilityLabel(EmojiPrimaryAction.label)
         emojiPrimaryAction.target = self
         emojiPrimaryAction.action = #selector(changeEmojiPrimaryAction)
-        let emojiRow = NSStackView(views: [NSTextField(labelWithString: EmojiPrimaryAction.label), emojiPrimaryAction])
+        let autoQuitButton = NSButton(title: AutoQuit.title + "…", target: self, action: #selector(manageAutoQuit))
+        let emojiRow = NSStackView(views: [NSTextField(labelWithString: EmojiPrimaryAction.label), emojiPrimaryAction, autoQuitButton])
         let gaps = NSButton(title: WindowGapPreferences.title, target: self, action: #selector(showWindowGaps))
         let stack = NSStackView(views: [row, hint, commandRow, recordingRow, recognitionRow, excludedLabel, excludeRow, sourceHint, retentionRow, primaryRow, plainText, updateHistory, timeoutRow, newline, snoozeRow, restoreHiddenApps, fileOptions, emojiRow, gaps])
         stack.orientation = .vertical
@@ -192,6 +195,8 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     }
 
     @objc private func showWindowGaps() { WindowGapPreferences().show(in: panel) }
+
+    @objc private func manageAutoQuit() { autoQuitSettings.show(in: panel) }
 
     @objc private func showFileScopes() {
         scopeSettings.show(in: panel, changed: didChange)

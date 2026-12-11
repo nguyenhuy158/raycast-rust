@@ -88,7 +88,7 @@ See the [MVP acceptance checklist](mvp.md) for runtime evidence.
 - [ ] [Widgets](https://manual.raycast.com/widgets)
 - [ ] [Script commands](https://manual.raycast.com/script-commands)
 - [ ] [Custom themes](https://manual.raycast.com/themes)
-- [ ] [Auto Quit](https://manual.raycast.com/auto-quit)
+- [ ] [Auto Quit](https://manual.raycast.com/auto-quit) — Application Actions → Enable Auto Quit opts an app into normal macOS quit requests after it stays in the background. Settings → Auto Quit manages apps and default or per-app timeouts of 1, 3 (default), 5, 10 or 15 minutes. Foreground activity resets the timer. Finder, Raycast, Raycast Rust and background-only processes are excluded. Camera and microphone activity postpone quitting, and a playing Spotify or Music app is deferred. On macOS before 14.2 the media checks use active audio devices and may postpone more apps. Silent screen-only recording coverage remains unverified.
 - [ ] [Run](https://manual.raycast.com/run)
 - [ ] [Games](https://manual.raycast.com/games)
 

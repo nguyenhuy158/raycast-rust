@@ -228,6 +228,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private lazy var snippetExpansion = SnippetExpansion(snippetLibrary, history: history.snippetHistory)
     private var automaticFallbackRow: Int?
     private static let inlineFileLimit = 5
+    private let autoQuit = AutoQuit()
     private let fileSearch = FileSearch()
     private lazy var screenshotStore = ScreenshotStore()
     private var screenshotPicker: ScreenshotPicker?
@@ -350,6 +351,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
         }
         configureContent()
+        autoQuit.start()
         calendarMenu.start()
         panel.center()
         shortcutHint = launcherShortcut.start()
@@ -492,7 +494,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     @objc private func showSettings() {
         if settings == nil {
-            settings = LauncherSettings(binding: launcherShortcut, commandKeys: commandKeys, history: history, sequence: sequence, focusStore: focusStore, fileSearch: fileSearch) { [weak self] in
+            settings = LauncherSettings(binding: launcherShortcut, commandKeys: commandKeys, history: history, sequence: sequence, focusStore: focusStore, fileSearch: fileSearch, autoQuit: autoQuit) { [weak self] in
                 self?.focus.refreshSnooze()
                 self?.shortcutHint = nil
                 self?.refresh()
@@ -1532,6 +1534,13 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
         }
         if case .application = selectedResult {
+            if let selected = application(at: table.selectedRow),
+               let id = Bundle(url: URL(fileURLWithPath: selected.path))?.bundleIdentifier, AutoQuit.permits(id) {
+                let title = autoQuit.rules[id] == nil ? AutoQuit.enable : AutoQuit.disable
+                let option = menu.addItem(withTitle: title, action: #selector(toggleAutoQuit(_:)), keyEquivalent: "")
+                option.target = self
+                option.representedObject = id
+            }
             for field in ApplicationCopy.allCases {
                 let item = menu.addItem(withTitle: field.rawValue, action: #selector(copyApplicationItem(_:)), keyEquivalent: field.menuKey)
                 item.target = self
@@ -1580,6 +1589,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         board.clearContents()
         if board.setString(value, forType: .string) { dismiss() }
         else { footer.stringValue = "Copy failed" }
+    }
+
+    @objc private func toggleAutoQuit(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        autoQuit.set(id, minutes: autoQuit.rules[id] == nil ? AutoQuit.inherited : nil)
     }
 
     @objc private func showPackageContents() {
