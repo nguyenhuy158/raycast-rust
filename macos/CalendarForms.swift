@@ -4,6 +4,39 @@ enum CalendarForms {
     private static let pickerWidth: CGFloat = 360
     private static let pickerHeight: CGFloat = 190
 
+    static func reminderOptions(in parent: NSWindow, schedule: Schedule) {
+        guard parent.attachedSheet == nil, schedule.access == .available else { return }
+        let alert = NSAlert()
+        alert.messageText = Schedule.reminderOptionsTitle
+        alert.informativeText = "Choose when a meeting appears in root search relative to its start."
+        func picker(_ label: String, _ boundary: Schedule.ReminderBoundary) -> NSPopUpButton {
+            let button = NSPopUpButton()
+            button.setAccessibilityLabel(label)
+            for duration in Schedule.ReminderMinutes.allCases {
+                button.addItem(withTitle: "\(duration.rawValue) minutes")
+                button.lastItem?.tag = duration.rawValue
+            }
+            button.selectItem(withTag: schedule.reminderMinutes(boundary).rawValue)
+            return button
+        }
+        let beforeLabel = "Before start"
+        let afterLabel = "After start"
+        let before = picker(beforeLabel, .before)
+        let after = picker(afterLabel, .after)
+        let grid = NSGridView(views: [[NSTextField(labelWithString: beforeLabel), before],
+                                      [NSTextField(labelWithString: afterLabel), after]])
+        grid.setFrameSize(grid.fittingSize)
+        alert.accessoryView = grid
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: parent) { response in
+            guard response == .alertFirstButtonReturn, schedule.access == .available,
+                  let lead = Schedule.ReminderMinutes(rawValue: before.selectedTag()),
+                  let grace = Schedule.ReminderMinutes(rawValue: after.selectedTag()) else { return }
+            schedule.setReminderMinutes(before: lead, after: grace)
+        }
+    }
+
     static func choose(in parent: NSWindow, schedule: Schedule) {
         guard parent.attachedSheet == nil, schedule.access == .available else { return }
         let alert = NSAlert()

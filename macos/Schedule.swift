@@ -185,7 +185,13 @@ final class Schedule {
     static let showReminder = "Show Upcoming Meeting in Root Search"
     static let hideReminder = "Hide Upcoming Meeting from Root Search"
     static let minute: TimeInterval = 60
-    private static let reminderWindow = 10 * minute
+    static let reminderOptionsTitle = "Root Search Reminder Timing"
+    enum ReminderMinutes: Int, CaseIterable { case two = 2, five = 5, ten = 10, fifteen = 15, thirty = 30 }
+    enum ReminderBoundary: String {
+        case before = "calendarRootReminderMinutesBefore"
+        case after = "calendarRootReminderMinutesAfter"
+    }
+
     private static let reminderKey = "calendarRootReminderEnabled"
 
     var remindersEnabled: Bool {
@@ -193,10 +199,21 @@ final class Schedule {
         set { defaults.set(newValue, forKey: Self.reminderKey) }
     }
 
+    func reminderMinutes(_ boundary: ReminderBoundary) -> ReminderMinutes {
+        ReminderMinutes(rawValue: defaults.integer(forKey: boundary.rawValue)) ?? .ten
+    }
+
+    func setReminderMinutes(before: ReminderMinutes, after: ReminderMinutes) {
+        defaults.set(before.rawValue, forKey: ReminderBoundary.before.rawValue)
+        defaults.set(after.rawValue, forKey: ReminderBoundary.after.rawValue)
+    }
+
     func reminder(at now: Date = Date()) -> ScheduleEvent? {
         guard remindersEnabled, access == .available else { return nil }
+        let earliestStart = now.addingTimeInterval(-Double(reminderMinutes(.after).rawValue) * Self.minute)
+        let latestStart = now.addingTimeInterval(Double(reminderMinutes(.before).rawValue) * Self.minute)
         return events.first { event in
-            !event.allDay && event.end > now && abs(event.start.timeIntervalSince(now)) <= Self.reminderWindow
+            !event.allDay && event.end > now && (earliestStart...latestStart).contains(event.start)
                 && ScheduleEvent.conference(event.meeting) != nil
         }
     }
