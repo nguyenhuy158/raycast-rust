@@ -757,7 +757,9 @@ final class ClipboardHistory {
         guard !ids.isEmpty else { return }
         let next = entries.filter { !ids.contains($0.id) }
         guard next.count != entries.count else { return }
-        try storeDurable(next)
+        if retention != .session || entries.contains(where: { ids.contains($0.id) && $0.isDurable }) {
+            try storeDurable(next)
+        }
         entries = next
         changed?()
     }
