@@ -86,6 +86,18 @@ final class FileSearch {
         self.defaultScopes = scopes
     }
 
+    private static let ignoreFilesKey = "fileSearchUsesIgnoreFiles"
+
+    var usesIgnoreFiles: Bool {
+        get { defaults.object(forKey: Self.ignoreFilesKey) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Self.ignoreFilesKey) }
+    }
+
+    private func allowed(_ candidates: [FoundFile]) -> [FoundFile] {
+        guard usesIgnoreFiles else { return candidates }
+        return allowedFileIndices(paths: candidates.map { $0.url.path }, scopes: scopes.map { $0.path }).map { candidates[Int($0)] }
+    }
+
     var contentSearchEnabled: Bool {
         get { defaults.bool(forKey: Self.contentSearchKey) }
         set { defaults.set(newValue, forKey: Self.contentSearchKey) }
@@ -131,7 +143,7 @@ final class FileSearch {
                   let current = FoundFile(recentURL: url, date: date) else { continue }
             files[url] = current
         }
-        return Array(files.values.sorted {
+        return Array(allowed(Array(files.values)).sorted {
             if $0.lastUsed == $1.lastUsed { return $0.url.path < $1.url.path }
             return ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast)
         }.prefix(Self.recentLimit))
@@ -182,41 +194,66 @@ final class FileSearch {
         observer = NotificationCenter.default.addObserver(forName: .NSMetadataQueryDidFinishGathering, object: request, queue: .main) { [weak self, weak request] _ in
             guard let self, let request, self.query === request else { return }
             request.disableUpdates()
-            let indices = 0..<min(request.resultCount, Self.candidateLimit)
-            let candidates = indices.compactMap { index in
-                (request.result(at: index) as? NSMetadataItem).flatMap(FoundFile.init)
+            self.readCandidates(request) { candidates in
+                if recent {
+                    self.finishRecents(candidates, request: request, emptyMessage: "No recently used files", completion: completion)
+                    return
+                }
+                if includeContent && request.resultCount > Self.candidateLimit {
+                    self.gather(term, includeContent: false, supplemental: candidates, completion: completion)
+                    return
+                }
+                var combined = candidates
+                if let supplemental {
+                    let names = Set(candidates.map(\.url))
+                    combined += supplemental.filter { !names.contains($0.url) }
+                }
+                self.finishMatches(combined, term: term, request: request, emptyMessage: "No matching files in Spotlight", completion: completion)
             }
-            if recent {
-                self.finishRecents(candidates, request: request, emptyMessage: "No recently used files", completion: completion)
-                return
-            }
-            if includeContent && request.resultCount > Self.candidateLimit {
-                self.gather(term, includeContent: false, supplemental: candidates, completion: completion)
-                return
-            }
-            var combined = candidates
-            if let supplemental {
-                let names = Set(candidates.map(\.url))
-                combined += supplemental.filter { !names.contains($0.url) }
-            }
-            let files = Self.ranked(combined, term: term)
-            self.cancel()
-            completion(files, files.isEmpty ? "No matching files in Spotlight" : nil)
         }
         let work = DispatchWorkItem { [weak self, weak request] in
             guard let self, let request, self.query === request else { return }
             if !request.start() {
                 if recent { self.finishRecents([], request: request, emptyMessage: "Spotlight search is unavailable", completion: completion) }
                 else {
-                    let files = Self.ranked(supplemental ?? [], term: term)
-                    self.cancel()
-                    completion(files, files.isEmpty ? "Spotlight search is unavailable" : nil)
+                    self.finishMatches(supplemental ?? [], term: term, request: request, emptyMessage: "Spotlight search is unavailable", completion: completion)
                 }
             }
         }
         pending = work
         if supplemental == nil { DispatchQueue.main.asyncAfter(deadline: .now() + Self.debounce, execute: work) }
         else { DispatchQueue.main.async(execute: work) }
+    }
+
+    private func readCandidates(_ request: NSMetadataQuery, offset: Int = 0, accepted: [FoundFile] = [], completion: @escaping ([FoundFile]) -> Void) {
+        let end = min(request.resultCount, offset + Self.candidateLimit)
+        let batch = (offset..<end).compactMap { index in
+            (request.result(at: index) as? NSMetadataItem).flatMap(FoundFile.init)
+        }
+        recentQueue.async { [weak self] in
+            guard let self else { return }
+            let files = accepted + self.allowed(batch)
+            DispatchQueue.main.async {
+                guard self.query === request else { return }
+                if end < request.resultCount && files.count < Self.candidateLimit {
+                    self.readCandidates(request, offset: end, accepted: files, completion: completion)
+                } else {
+                    completion(Array(files.prefix(Self.candidateLimit)))
+                }
+            }
+        }
+    }
+
+    private func finishMatches(_ candidates: [FoundFile], term: String, request: NSMetadataQuery, emptyMessage: String, completion: @escaping ([FoundFile], String?) -> Void) {
+        recentQueue.async { [weak self] in
+            guard let self else { return }
+            let files = Self.ranked(candidates, term: term)
+            DispatchQueue.main.async {
+                guard self.query === request else { return }
+                self.cancel()
+                completion(files, files.isEmpty ? emptyMessage : nil)
+            }
+        }
     }
 
     private static func ranked(_ candidates: [FoundFile], term: String) -> [FoundFile] {

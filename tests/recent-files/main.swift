@@ -70,3 +70,32 @@ precondition(emptyScopesReload.scopes.isEmpty)
 emptyScopesReload.resetScopes()
 precondition(emptyScopesReload.scopes == [scope])
 precondition(!results(emptyScopesReload).contains(extraFile.standardizedFileURL))
+
+let ignored = try create(scope, "Ignored.log")
+let retained = try create(scope, "Retained.log")
+let rule = scope.appendingPathComponent(".rayignore")
+try "*.log\n!Retained.log".write(to: rule, atomically: true, encoding: .utf8)
+let filtered = FileSearch(scopes: [scope], defaults: UserDefaults(suiteName: UUID().uuidString)!)
+filtered.recordOpen(ignored)
+filtered.recordOpen(retained)
+precondition(filtered.usesIgnoreFiles && results(filtered) == [retained.standardizedFileURL])
+filtered.usesIgnoreFiles = false
+precondition(Set(results(filtered)) == Set([ignored, retained].map(\.standardizedFileURL)))
+filtered.usesIgnoreFiles = true
+try "Retained.log".write(to: rule, atomically: true, encoding: .utf8)
+precondition(results(filtered) == [ignored.standardizedFileURL])
+
+
+let project = scope.appendingPathComponent("Project", isDirectory: true)
+let nested = project.appendingPathComponent("Sources", isDirectory: true)
+let archive = project.appendingPathComponent("Archive", isDirectory: true)
+let info = project.appendingPathComponent(".git/info", isDirectory: true)
+for directory in [nested, archive, info] {
+    try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+}
+try "*.bak\nArchive/".write(to: project.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+try "ignored.txt".write(to: project.appendingPathComponent(".ignore"), atomically: true, encoding: .utf8)
+try "!keep.bak".write(to: nested.appendingPathComponent(".rayignore"), atomically: true, encoding: .utf8)
+try "local.txt".write(to: info.appendingPathComponent("exclude"), atomically: true, encoding: .utf8)
+let inputs = try [(nested, "keep.bak"), (project, "skip.bak"), (nested, "ignored.txt"), (archive, "keep.bak"), (nested, "local.txt")].map(create)
+precondition(allowedFileIndices(paths: inputs.map(\.path), scopes: [scope.path]) == [0])

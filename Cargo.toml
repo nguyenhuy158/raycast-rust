@@ -31,6 +31,7 @@ uniffi = "0.32.2"
 cpu-time = "1"
 chrono-tz = "0.10"
 chrono = { version = "0.4.46", default-features = false, features = ["std"] }
+ignore = "0.4"
 
 [profile.release]
 strip = "debuginfo"
