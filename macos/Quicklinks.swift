@@ -1,17 +1,28 @@
 import AppKit
 
-struct Quicklink: Codable {
+struct Quicklink: Codable, Equatable {
+    enum Identity: Codable, Hashable {
+        case legacy(String, String, URL?)
+        case unique(UUID)
+    }
+    private enum CodingKeys: String, CodingKey { case name, target, application, iconName, openWith, identity }
     static let placeholder = "{query}"
     static let searchTitle = "Search Quicklinks"
     static let copyNameTitle = "Copy Name"
     static let copyLinkTitle = "Copy Link"
     static let createTitle = "Create Quicklink"
+    static let templateValidationArgument = "query"
     static let defaultsKey = "savedQuicklinks"
-    let name: String
-    let target: String
-    let application: URL?
+    var name: String
+    var target: String
+    var application: URL?
     var iconName: String? = nil
     var openWith: String? = nil
+    var identity: Identity? = nil
+    var savedIndex: Int? = nil
+
+    var commandIdentity: Identity { identity ?? .legacy(name, target, application) }
+    var openerText: String { openWith ?? application?.path ?? "" }
 
     static func matching(_ query: String, in links: [Self]) -> [Self] {
         let name = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -65,12 +76,78 @@ struct QuicklinkCache {
         if data != previousData {
             if let data {
                 links = try PropertyListDecoder().decode([Quicklink].self, from: data)
+                for index in links.indices { links[index].savedIndex = index }
             } else {
                 links = []
             }
             previousData = data
         }
         return links
+    }
+}
+
+enum QuicklinkChange {
+    case create, edit(Quicklink), duplicate(Quicklink)
+
+    var title: String {
+        switch self {
+        case .create: return Quicklink.createTitle
+        case .edit: return Self.editTitle
+        case .duplicate: return Self.duplicateTitle
+        }
+    }
+
+    static let editTitle = "Edit Quicklink"
+    static let duplicateTitle = "Duplicate Quicklink"
+    private static let copySuffix = " Copy"
+
+    var source: Quicklink? {
+        switch self {
+        case .create: return nil
+        case .edit(let link), .duplicate(let link): return link
+        }
+    }
+
+    var suggestedName: String {
+        guard let source else { return "" }
+        if case .duplicate = self { return source.name + Self.copySuffix }
+        return source.name
+    }
+
+    enum Failure: LocalizedError {
+        case invalid, application, stale
+        var errorDescription: String? {
+            switch self {
+            case .invalid: return "Enter a name and valid URL or path"
+            case .application: return "Application could not be found"
+            case .stale: return "The Quicklink changed. Select it again."
+            }
+        }
+    }
+
+    func apply(name: String, target: String, opener: String, to links: inout [Quicklink]) throws {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var next = source ?? Quicklink(name: title, target: target, application: nil)
+        if let source {
+            guard let index = source.savedIndex, links.indices.contains(index), links[index] == source else { throw Failure.stale }
+        }
+        next.name = title
+        next.target = target
+        guard !title.isEmpty, let url = next.destination(query: Quicklink.templateValidationArgument),
+              !url.isFileURL || source?.target == target || FileManager.default.fileExists(atPath: url.path) else { throw Failure.invalid }
+        if next.openerText != opener {
+            next.application = nil
+            next.openWith = opener.isEmpty ? nil : opener
+            if !opener.isEmpty, next.opener == nil { throw Failure.application }
+        }
+        if case .edit(let original) = self, let index = original.savedIndex {
+            next.identity = original.commandIdentity
+            links[index] = next
+        } else {
+            next.identity = .unique(UUID())
+            next.savedIndex = nil
+            links.append(next)
+        }
     }
 }
 
