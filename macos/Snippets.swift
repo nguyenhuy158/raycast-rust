@@ -9,7 +9,7 @@ struct Snippet: Codable, Equatable {
     static let searchTitle = "Search Snippets"
     static let dateExample = #"{date format="yyyyMMdd"}_"#
     static let maxKeywordUnits = 64
-    private enum Token: String { case date, time, datetime, day, uuid }
+    private enum Token: String { case date, time, datetime, day, uuid, clipboard }
     private enum Field: String { case token, options, format, offset, locale }
     private static let offsetPart = #"[+-][0-9]+[mhdMy]"#
     private static let offsetValue = #"(?:\#(offsetPart)|"\#(offsetPart)(?: +\#(offsetPart))*")"#
@@ -19,7 +19,7 @@ struct Snippet: Codable, Equatable {
     private static let unicodeOptions = try! NSRegularExpression(pattern: #"^(?:[a-z0-9]{3,8}(?:-|$))*(?:[a-z0-9][a-z](?:-[a-z0-9]{3,8})*(?:-|$))*$"#)
     private static let systemLocales = Set(Locale.availableIdentifiers.map { $0.replacingOccurrences(of: "_", with: "-").lowercased() })
     private static let attribute = #"format="(?<format>[^"\r\n]+)"|offset=(?<offset>\#(offsetValue))|\#(localeAttribute)"#
-    private static let tokenPattern = try! NSRegularExpression(pattern: #"\{(?<token>date|time|datetime|day|uuid)(?<options>(?: +(?:\#(attribute)))*)\}"#)
+    private static let tokenPattern = try! NSRegularExpression(pattern: #"\{(?<token>date|time|datetime|day|uuid|clipboard)(?<options>(?: +(?:\#(attribute)))*)\}"#)
     private static let attributePattern = try! NSRegularExpression(pattern: attribute)
     private static let fixedLocale = Locale(identifier: "en_US_POSIX")
     private static let weekdayTemplate = "EEEE"
@@ -33,15 +33,22 @@ struct Snippet: Codable, Equatable {
         TransferSnippet(name: name, text: body, keyword: keyword.isEmpty ? nil : keyword)
     }
 
-    func render(at date: Date = Date(), timeZone: TimeZone = .current) -> String {
+    func render(at date: Date = Date(), timeZone: TimeZone = .current, clipboard: () -> String? = { NSPasteboard.general.string(forType: .string) }) -> String {
+        lazy var snapshot = clipboard() ?? ""
         let source = body as NSString
         let result = NSMutableString(string: body)
         for match in Self.tokenPattern.matches(in: body, range: NSRange(location: 0, length: source.length)).reversed() {
             guard let token = Token(rawValue: source.substring(with: match.range(withName: Field.token.rawValue))),
-                  let value = Self.value(token, attributes: source.substring(with: match.range(withName: Field.options.rawValue)), date: date, zone: timeZone) else { continue }
+                  let value = Self.value(token, attributes: source.substring(with: match.range(withName: Field.options.rawValue)), date: date, zone: timeZone, clipboard: snapshot) else { continue }
             result.replaceCharacters(in: match.range, with: value)
         }
         return result as String
+    }
+
+    func copy(to board: NSPasteboard) -> Bool {
+        let rendered = render { board.string(forType: .string) }
+        board.clearContents()
+        return board.setString(rendered, forType: .string)
     }
 
     private static func supportedLocale(_ identifier: String) -> Locale? {
@@ -61,7 +68,8 @@ struct Snippet: Codable, Equatable {
         return Locale(identifier: identifier)
     }
 
-    private static func value(_ token: Token, attributes: String, date: Date, zone: TimeZone) -> String? {
+    private static func value(_ token: Token, attributes: String, date: Date, zone: TimeZone, clipboard: @autoclosure () -> String) -> String? {
+        if token == .clipboard { return attributes.isEmpty ? clipboard() : nil }
         if token == .uuid { return attributes.isEmpty ? UUID().uuidString : nil }
         var calendar = Calendar.current
         calendar.timeZone = zone
@@ -101,7 +109,7 @@ struct Snippet: Codable, Equatable {
                 formatter.dateStyle = .medium
                 formatter.timeStyle = .short
             case .day: formatter.setLocalizedDateFormatFromTemplate(weekdayTemplate)
-            case .uuid: return nil
+            case .uuid, .clipboard: return nil
             }
         }
         formatter.timeZone = zone

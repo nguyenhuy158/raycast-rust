@@ -1903,8 +1903,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private func copySnippetValue() -> Bool {
         guard case let .snippet(item) = selectedResult else { return false }
-        NSPasteboard.general.clearContents()
-        let copied = NSPasteboard.general.setString(item.render(), forType: .string)
+        let copied = item.copy(to: .general)
         footer.stringValue = copied ? "Snippet copied" : "Copy failed"
         return copied
     }
