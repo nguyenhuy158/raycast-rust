@@ -148,7 +148,10 @@ struct ClipboardEntry: Codable, Equatable {
     }
 
     func matches(_ query: String, kind filter: ClipboardKind?, recognizedText: String = "") -> Bool {
-        (filter == nil || kind == filter) && (query.isEmpty || displayName.localizedCaseInsensitiveContains(query) || label.localizedCaseInsensitiveContains(query) || recognizedText.localizedCaseInsensitiveContains(query))
+        guard filter == nil || kind == filter else { return false }
+        return query.isEmpty || label.localizedCaseInsensitiveContains(query)
+            || customName?.localizedCaseInsensitiveContains(query) == true
+            || (!recognizedText.isEmpty && recognizedText.localizedCaseInsensitiveContains(query))
     }
 
 
