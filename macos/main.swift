@@ -314,6 +314,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         table.doubleAction = #selector(openSelection)
         table.setAccessibilityLabel("Applications")
         let scroll = NSScrollView()
+        scroll.scrollerStyle = .overlay
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = table
@@ -367,6 +368,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         clipboardSearchWidth = field.trailingAnchor.constraint(equalTo: clipboardTypes.leadingAnchor, constant: -Layout.inset)
         let listTop = scroll.topAnchor.constraint(equalTo: section.bottomAnchor)
         resultsTop = listTop
+        scrollingResultsTop = scroll.topAnchor.constraint(equalTo: topRule.bottomAnchor)
         NSLayoutConstraint.activate([
             clipboardTypes.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Layout.inset),
             clipboardTypes.centerYAnchor.constraint(equalTo: field.centerYAnchor),
@@ -490,6 +492,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     private var resultsTop: NSLayoutConstraint?
+    private var scrollingResultsTop: NSLayoutConstraint?
 
     private var isRoot: Bool {
         !browsingSchedule && !browsingFiles && !browsingQuicklinks && !browsingSnippets && !browsingEmoji && !browsingHistory && noteSearchID == nil
@@ -503,7 +506,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private func updateRootReminder() {
         guard canUpdateRootReminder else { return }
         let previous: ScheduleEvent?
-        if case let .meetingReminder(event) = matches.first { previous = event } else { previous = nil }
+        if case let .meetingReminder(event) = matches.dropFirst().first { previous = event } else { previous = nil }
         let next = schedule.reminder()
         guard previous?.id != next?.id || previous?.start != next?.start || previous?.title != next?.title else { return }
         let row = table.selectedRow
@@ -559,7 +562,12 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         let query = field.stringValue
         let style: NSTableView.Style = isRoot ? .plain : .inset
         if table.style != style { table.style = style }
-        resultsTop?.constant = isRoot ? Layout.inset / 2 + Layout.inset / 4 : Layout.inset / 4
+        let scrollingHeader = isRoot || browsingHistory
+        section.isHidden = scrollingHeader
+        if scrollingHeader { resultsTop?.isActive = false } else { scrollingResultsTop?.isActive = false }
+        scrollingResultsTop?.isActive = scrollingHeader
+        resultsTop?.constant = Layout.inset / 4
+        resultsTop?.isActive = !scrollingHeader
         table.enclosingScrollView?.isHidden = browsingEmoji
         clipboardDivider.isHidden = !browsingHistory
         clipboardListWidth?.isActive = browsingHistory
@@ -757,14 +765,16 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 matches.append(.queryAction(.dictionary))
             }
         }
+        if case .calculation = matches.first { rootSection = CalculatorAnswer.title }
+        let hasResults = !matches.isEmpty
+        if scrollingHeader { matches.insert(.queryHeading(rootSection), at: 0) }
         if !browsingEmoji {
             table.reloadData()
             if let first = matches.indices.first(where: { self.tableView(table, shouldSelectRow: $0) }) { select(first) }
         }
         section.stringValue = rootSection
         footer.stringValue = browsingHistory ? (history.active ? "Recording · esc to return" : "Recording paused") : shortcutHint ?? ""
-        if matches.isEmpty && !browsingHistory { footer.stringValue = "No matching applications or commands" }
-        if case .calculation = matches.first { section.stringValue = CalculatorAnswer.title }
+        if !hasResults && !browsingHistory { footer.stringValue = "No matching applications or commands" }
         if let calculatorStatus { footer.stringValue = calculatorStatus }
         if browsingEmoji {
             section.stringValue = "Results  " + String(matches.count)
@@ -782,8 +792,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             section.stringValue = Quicklink.searchTitle
             footer.stringValue = quicklinkError ?? (matches.isEmpty ? "No matching Quicklinks" : "Return to open · Esc to return")
         }
-        actions.isEnabled = browsingQuicklinks || browsingSnippets || browsingHistory || !matches.isEmpty
-        openButton.isEnabled = !matches.isEmpty || (browsingHistory && !history.active)
+        actions.isEnabled = browsingQuicklinks || browsingSnippets || browsingHistory || hasResults
+        openButton.isEnabled = hasResults || (browsingHistory && !history.active)
         updatePrimaryAction()
     }
 
@@ -851,7 +861,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             return
         }
         table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        table.scrollRowToVisible(row)
+        if row == 1, case .queryHeading = matches.first {
+            table.scrollRowToVisible(0)
+        } else {
+            table.scrollRowToVisible(row)
+        }
     }
 
     private func handleKey(_ key: Int) -> Bool {
@@ -2224,6 +2238,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        if row == 0, case .queryHeading = matches.first { return Layout.searchHeight - Layout.inset }
         if matches.indices.contains(row), case .calculation = matches[row] { return CalculatorAnswer.rowHeight }
         return Layout.row
     }
