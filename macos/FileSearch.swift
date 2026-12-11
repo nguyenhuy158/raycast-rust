@@ -53,6 +53,7 @@ struct FoundFile {
 
 final class FileSearch {
     static let recentTitle = "Recently Used"
+    private static let contentSearchKey = "fileSearchIncludesContents"
     private static let recentKey = "openedSearchFiles"
     private static let recentLimit = 100
     private let defaults: UserDefaults
@@ -83,6 +84,19 @@ final class FileSearch {
     init(scopes: [URL] = [FileManager.default.homeDirectoryForCurrentUser, URL(fileURLWithPath: "/Applications")], defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.defaultScopes = scopes
+    }
+
+    var contentSearchEnabled: Bool {
+        get { defaults.bool(forKey: Self.contentSearchKey) }
+        set { defaults.set(newValue, forKey: Self.contentSearchKey) }
+    }
+
+    static func predicate(for term: String, includeContent: Bool) -> NSPredicate {
+        let contains = "%K CONTAINS[cd] %@"
+        let name = NSPredicate(format: contains, NSMetadataItemFSNameKey, term)
+        guard includeContent else { return name }
+        let body = NSPredicate(format: contains, kMDItemTextContent as String, term)
+        return NSCompoundPredicate(orPredicateWithSubpredicates: [name, body])
     }
 
     private var opened: [String: Date] {
@@ -146,8 +160,12 @@ final class FileSearch {
     }
 
     func find(_ text: String, completion: @escaping ([FoundFile], String?) -> Void) {
-        cancel()
         let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        gather(term, includeContent: contentSearchEnabled, supplemental: nil, completion: completion)
+    }
+
+    private func gather(_ term: String, includeContent: Bool, supplemental: [FoundFile]?, completion: @escaping ([FoundFile], String?) -> Void) {
+        cancel()
         let recent = term.isEmpty
         let folders = scopes
         guard !folders.isEmpty else { completion([], "Choose a search folder in Settings."); return }
@@ -157,7 +175,7 @@ final class FileSearch {
             request.predicate = NSPredicate(format: "%K > %@ AND %K == %@", kMDItemLastUsedDate as String, Date.distantPast as NSDate, kMDItemContentTypeTree as String, UTType.data.identifier)
             request.sortDescriptors = [NSSortDescriptor(key: kMDItemLastUsedDate as String, ascending: false)]
         } else {
-            request.predicate = NSPredicate(format: "%K CONTAINS[cd] %@", NSMetadataItemFSNameKey, term)
+            request.predicate = Self.predicate(for: term, includeContent: includeContent)
             request.sortDescriptors = [NSSortDescriptor(key: NSMetadataItemFSNameKey, ascending: true)]
         }
         query = request
@@ -172,7 +190,16 @@ final class FileSearch {
                 self.finishRecents(candidates, request: request, emptyMessage: "No recently used files", completion: completion)
                 return
             }
-            let files = rankFilePaths(paths: candidates.map { $0.url.path }, query: term).map { candidates[Int($0)] }
+            if includeContent && request.resultCount > Self.candidateLimit {
+                self.gather(term, includeContent: false, supplemental: candidates, completion: completion)
+                return
+            }
+            var combined = candidates
+            if let supplemental {
+                let names = Set(candidates.map(\.url))
+                combined += supplemental.filter { !names.contains($0.url) }
+            }
+            let files = Self.ranked(combined, term: term)
             self.cancel()
             completion(files, files.isEmpty ? "No matching files in Spotlight" : nil)
         }
@@ -180,11 +207,20 @@ final class FileSearch {
             guard let self, let request, self.query === request else { return }
             if !request.start() {
                 if recent { self.finishRecents([], request: request, emptyMessage: "Spotlight search is unavailable", completion: completion) }
-                else { self.cancel(); completion([], "Spotlight search is unavailable") }
+                else {
+                    let files = Self.ranked(supplemental ?? [], term: term)
+                    self.cancel()
+                    completion(files, files.isEmpty ? "Spotlight search is unavailable" : nil)
+                }
             }
         }
         pending = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.debounce, execute: work)
+        if supplemental == nil { DispatchQueue.main.asyncAfter(deadline: .now() + Self.debounce, execute: work) }
+        else { DispatchQueue.main.async(execute: work) }
+    }
+
+    private static func ranked(_ candidates: [FoundFile], term: String) -> [FoundFile] {
+        rankFilePaths(paths: candidates.map { $0.url.path }, query: term).map { candidates[Int($0)] }
     }
 
     deinit { cancel() }
