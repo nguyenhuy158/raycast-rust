@@ -264,9 +264,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         panel.handleKey = { [weak self] in self?.handleKey($0) ?? false }
         history.changed = { [weak self] in
             guard let self, self.browsingHistory, self.panel.isVisible else { return }
-            let id = self.selectedClip?.id
-            self.refresh()
-            if let id, let index = self.matches.firstIndex(where: { if case let .clip(entry) = $0 { return entry.id == id }; return false }) { self.select(index) }
+            self.refreshVisibleHistory()
         }
         if history.recordingEnabled { history.start() }
         if UserDefaults.standard.bool(forKey: SnippetLibrary.expansionKey), !snippetExpansion.start() {
@@ -531,6 +529,29 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     func controlTextDidChange(_ notification: Notification) { screenshotRequest = nil; refresh() }
+
+    private func refreshVisibleHistory() {
+        let selectedID = selectedClip?.id
+        let visible = table.visibleRect
+        let visibleRows = table.rows(in: visible)
+        var anchor: (id: UUID, offset: CGFloat)?
+        if visible.minY > table.bounds.minY, visibleRows.location != NSNotFound {
+            for row in visibleRows.location..<NSMaxRange(visibleRows) where matches.indices.contains(row) {
+                if case let .clip(entry) = matches[row] {
+                    anchor = (entry.id, table.rect(ofRow: row).minY - visible.minY)
+                    break
+                }
+            }
+        }
+        refresh()
+        var origin = visible.origin
+        for (row, match) in matches.enumerated() {
+            guard case let .clip(entry) = match else { continue }
+            if entry.id == selectedID { table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
+            if let anchor, entry.id == anchor.id { origin.y = table.rect(ofRow: row).minY - anchor.offset }
+        }
+        table.scroll(origin)
+    }
 
     private func refresh() {
         panel.filePreview.close(returnToSearch: false)
