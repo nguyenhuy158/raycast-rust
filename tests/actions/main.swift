@@ -32,6 +32,8 @@ let row = panel.tableView(NSTableView(), viewFor: nil, row: 2)!
 precondition(row.accessibilityLabel() == "Copy QR Code ⌃ ⇧ C")
 let labels = allSubviews(row).compactMap { ($0 as? NSTextField)?.stringValue }
 precondition(labels.contains("⌃") && labels.contains("⇧") && labels.contains("C") && !labels.contains("⌘"))
+let actionList = allSubviews(panel).compactMap { $0 as? NSScrollView }.first!
+precondition(!actionList.hasVerticalScroller)
 let fullHeight = card.frame.height
 search("cqc")
 panel.layoutSubtreeIfNeeded()
