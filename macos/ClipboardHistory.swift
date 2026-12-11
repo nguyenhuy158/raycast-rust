@@ -290,8 +290,12 @@ final class ClipboardHistory {
     private var indexedText = [UUID: String]()
     private var pendingImages = [ClipboardEntry]()
     private var indexingID: UUID?
+    private var displayOrder = [Int]()
     private(set) var entries: [ClipboardEntry] {
-        didSet { updateImageIndex() }
+        didSet {
+            updateDisplayOrder()
+            updateImageIndex()
+        }
     }
     var changed: (() -> Void)?
     var active: Bool { timer != nil }
@@ -313,11 +317,25 @@ final class ClipboardHistory {
             archiveReadError = error
             entries = []
         }
+        updateDisplayOrder()
         updateImageIndex()
     }
 
+    private func updateDisplayOrder() {
+        displayOrder = entries.enumerated().map { (index: $0.offset, pinned: $0.element.pinned, date: $0.element.recordedDate) }
+            .sorted { left, right in
+                if left.pinned != right.pinned { return left.pinned }
+                let lhs = left.date ?? .distantPast
+                let rhs = right.date ?? .distantPast
+                return lhs == rhs ? left.index < right.index : lhs > rhs
+            }.map(\.index)
+    }
+
     func results(matching query: String, kind: ClipboardKind?) -> [ClipboardEntry] {
-        entries.filter { $0.matches(query, kind: kind, recognizedText: indexedText[$0.id] ?? "") }
+        displayOrder.compactMap { index in
+            let entry = entries[index]
+            return entry.matches(query, kind: kind, recognizedText: indexedText[entry.id] ?? "") ? entry : nil
+        }
     }
 
     private func updateImageIndex() {
