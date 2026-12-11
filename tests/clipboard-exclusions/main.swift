@@ -4,7 +4,11 @@ let suite = "clipboard-exclusions-" + UUID().uuidString
 let defaults = UserDefaults(suiteName: suite)!
 let board = NSPasteboard.withUniqueName()
 let archive = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-defer { board.releaseGlobally(); defaults.removePersistentDomain(forName: suite) }
+defer {
+    board.releaseGlobally()
+    defaults.removePersistentDomain(forName: suite)
+    try? FileManager.default.removeItem(at: archive)
+}
 let allowed = "example.fixture.editor"
 let blocked = "example.fixture.private"
 var front: String? = allowed
@@ -81,5 +85,24 @@ history.capture()
 precondition(history.entries.count == old)
 history.setExcluded(blocked, excluded: false)
 check([item("allowed after removal", blocked)], captured: true)
+let textEdit = "com.apple.TextEdit"
+write([item("Source fixture", textEdit)])
+history.capture()
+precondition(history.entries.first?.sourceApplicationName == "TextEdit")
+let originalID = history.entries.first!.id
+try history.togglePin(originalID)
+let pinnedReload = ClipboardHistory(board: board, archive: archive, defaults: defaults)
+precondition(pinnedReload.entries.first { $0.id == originalID }?.sourceApplicationName == "TextEdit")
+precondition(history.restore(history.entries.first!))
+history.capture()
+precondition(history.entries.first?.sourceApplicationName == "TextEdit")
+write([item("Source fixture")])
+history.capture()
+precondition(history.entries.first?.id == originalID && history.entries.first?.sourceApplicationName == nil)
+for group in [[item("Mixed", textEdit), item("Missing")], [item("Mixed", textEdit), item("Other", "com.apple.finder")], [item("Uninstalled marker", allowed)]] {
+    write(group)
+    history.capture()
+    precondition(history.entries.first?.sourceApplicationName == nil)
+}
 history.setRecording(false)
 print("Named pasteboard: protected groups, app markers, activation transitions, pause/resume and isolated settings passed")

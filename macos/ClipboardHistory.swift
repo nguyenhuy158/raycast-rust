@@ -118,6 +118,7 @@ struct ClipboardEntry: Codable, Equatable {
     var copiedAt: Date?
     let label: String
     var pinned: Bool
+    var sourceApplicationName: String?
     var customName: String?
     var importedCreatedAt: String?
     var importedPinned: Bool?
@@ -391,6 +392,15 @@ final class ClipboardHistory {
         }
     }
 
+    private func sourceApplication(_ items: [NSPasteboardItem]) -> String? {
+        guard let first = items.first?.string(forType: Self.sourceType), !first.isEmpty,
+              items.dropFirst().allSatisfy({ $0.string(forType: Self.sourceType) == first }),
+              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: first),
+              let app = Bundle(url: url), app.bundleIdentifier?.caseInsensitiveCompare(first) == .orderedSame else { return nil }
+        return app.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ??
+            app.object(forInfoDictionaryKey: "CFBundleName") as? String ?? url.deletingPathExtension().lastPathComponent
+    }
+
     func start() {
         guard !active else { return }
         observed = board.changeCount
@@ -418,11 +428,14 @@ final class ClipboardHistory {
         observed = version
         guard let items = board.pasteboardItems, permitsCapture(items), board.changeCount == version,
               let entry = ClipboardEntry(items: items), board.changeCount == version else { return }
+        let source = sourceApplication(items)
+        guard board.changeCount == version else { return }
         var next = entries
         var newest = entry
         if let index = next.firstIndex(where: { $0.items == entry.items }) {
             newest = next.remove(at: index)
         }
+        newest.sourceApplicationName = source
         newest.copiedAt = Date()
         next.insert(newest, at: 0)
         var size = 0

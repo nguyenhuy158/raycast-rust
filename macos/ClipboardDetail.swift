@@ -9,6 +9,7 @@ final class ClipboardDetail: NSStackView {
     private let image = NSImageView()
     private let swatch = NSView()
     private let text = NSTextField(wrappingLabelWithString: "")
+    private let source = NSTextField(labelWithString: "")
     private let kind = NSTextField(labelWithString: "")
     private let copied = NSTextField(labelWithString: "")
     private let pinned = NSTextField(labelWithString: "Pinned")
@@ -26,7 +27,7 @@ final class ClipboardDetail: NSStackView {
         let heading = NSTextField(labelWithString: "Information")
         heading.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
         heading.textColor = .secondaryLabelColor
-        for (label, value) in [("Content type", kind), ("Last copied", copied), ("Status", pinned)] {
+        for (label, value) in [("Application", source), ("Content type", kind), ("Last copied", copied), ("Status", pinned)] {
             let caption = NSTextField(labelWithString: label)
             caption.textColor = .secondaryLabelColor
             metadata.addRow(with: [caption, value])
@@ -70,6 +71,7 @@ final class ClipboardDetail: NSStackView {
             image.image = nil
             text.stringValue = ""
             thumbnailWork = nil
+            source.stringValue = ""
             kind.stringValue = ""
             copied.stringValue = ""
             isHidden = true
@@ -106,11 +108,13 @@ final class ClipboardDetail: NSStackView {
             }
             text.stringValue = String(value.prefix(Self.previewLimit))
         }
+        source.stringValue = entry.sourceApplicationName ?? ""
+        metadata.row(at: 0).isHidden = source.stringValue.isEmpty
         kind.stringValue = entry.kind == .text ? entry.kind.rawValue : String(entry.kind.rawValue.dropLast())
         let date = entry.recordedDate
         copied.stringValue = date?.formatted(date: .abbreviated, time: .shortened) ?? ""
-        metadata.row(at: 1).isHidden = date == nil
-        metadata.row(at: 2).isHidden = !entry.pinned
+        metadata.row(at: 2).isHidden = date == nil
+        metadata.row(at: 3).isHidden = !entry.pinned
     }
 }
 
