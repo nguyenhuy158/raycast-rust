@@ -816,7 +816,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 matches.insert(contentsOf: [.meetingReminder(event), .queryHeading(rootSection)], at: 0)
                 rootSection = Schedule.reminderTitle
             }
-            if let answer = CalculatorAnswer.units(query) {
+            if let answer = CalculatorAnswer.timeZone(query) ?? CalculatorAnswer.units(query) {
                 matches.insert(.calculation(answer), at: 0)
             } else if let conversion = parseCurrency(input: query) {
                 let evaluated = currency.evaluate(conversion) { [weak self] in
