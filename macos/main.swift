@@ -133,6 +133,7 @@ private enum SearchResult {
     case fileCommand, file(FoundFile)
     case calculation(CalculatorAnswer)
     case queryHeading(String)
+    case switchWindows, switchWindow(SwitchableWindow)
     case menuSearch(String)
     case menuItem(ApplicationMenuItem)
     case menuSettings
@@ -223,6 +224,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private var wantsCalendarEditor = false
     private var reminderTimer: Timer?
     private var browsingSchedule = false
+    private var windowRequest: UUID?
+    private var switchableWindows = [SwitchableWindow]()
+    private var loadingWindows = false
     private var menuRequest: UUID?
     private var menuItems: [ApplicationMenuItem] = []
     private var menuStatus: String?
@@ -497,6 +501,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if let front = NSWorkspace.shared.frontmostApplication, front != .current { pasteTarget = front }
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
+        if windowRequest != nil { showWindows(field.stringValue) }
         if menuRequest != nil, priorTarget != pasteTarget { showMenuItems(field.stringValue) }
     }
 
@@ -516,6 +521,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         browsingSchedule = false
         if !calendarMenu.showing { schedule.clear() }
         clearNoteSearch()
+        windowRequest = nil
+        switchableWindows = []
         menuRequest = nil
         menuItems = []
         browsingFiles = false
@@ -543,7 +550,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private var scrollingResultsTop: NSLayoutConstraint?
 
     private var isRoot: Bool {
-        menuRequest == nil && !browsingSchedule && !browsingFiles && !browsingQuicklinks && !browsingSnippets && !browsingEmoji && !browsingHistory && noteSearchID == nil
+        windowRequest == nil && menuRequest == nil && !browsingSchedule && !browsingFiles && !browsingQuicklinks && !browsingSnippets && !browsingEmoji && !browsingHistory && noteSearchID == nil
     }
 
     private var canUpdateRootReminder: Bool {
@@ -650,6 +657,19 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             updatePrimaryAction()
             return
         }
+        if windowRequest != nil {
+            clipboardTypes.isHidden = true
+            section.stringValue = WindowSwitcher.title
+            let trusted = AXIsProcessTrusted()
+            matches = trusted ? switchableWindows.filter { $0.matches(query) }.map(SearchResult.switchWindow) : [.menuSettings]
+            table.reloadData()
+            if !matches.isEmpty { select(0) }
+            openButton.isEnabled = !matches.isEmpty
+            actions.isEnabled = false
+            footer.stringValue = !trusted ? "Allow Accessibility access to switch windows." : loadingWindows ? "Reading windows…" : matches.isEmpty ? "No matching windows" : ""
+            updatePrimaryAction()
+            return
+        }
         if menuRequest != nil {
             clipboardTypes.isHidden = true
             section.stringValue = MenuItemSearch.title
@@ -711,6 +731,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             matches = catalog.search(query: query).map(SearchResult.application)
             let links = builtInLinks + ((try? savedLinks) ?? [])
             let found = Quicklink.matching(query, in: links).map(SearchResult.quicklink)
+            if query.isEmpty || WindowSwitcher.title.localizedStandardContains(query) { matches.append(.switchWindows) }
             if query.isEmpty || MenuItemSearch.title.localizedStandardContains(query) { matches.append(.menuSearch("")) }
             if query.isEmpty {
                 matches.append(contentsOf: found)
@@ -899,7 +920,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             footer.stringValue = (file.url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
             footer.lineBreakMode = .byTruncatingMiddle
             footer.toolTip = file.url.path
-        case .menuSearch: title = "Open Command"
+        case .switchWindow: title = WindowSwitcher.action
+        case .switchWindows, .menuSearch: title = "Open Command"
         case .menuSettings: title = MenuItemSearch.settingsTitle
         case .menuItem: title = MenuItemSearch.runTitle
         case .queryHeading: title = ""
@@ -1038,7 +1060,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         switch key {
         case kVK_Escape:
-            if menuRequest != nil || browsingHistory || browsingEmoji || browsingSnippets || browsingQuicklinks || browsingFiles || browsingSchedule || noteSearchID != nil { show() } else { dismiss() }
+            if windowRequest != nil || menuRequest != nil || browsingHistory || browsingEmoji || browsingSnippets || browsingQuicklinks || browsingFiles || browsingSchedule || noteSearchID != nil { show() } else { dismiss() }
         case kVK_Return, kVK_ANSI_KeypadEnter: openSelection()
         case kVK_UpArrow: select(table.selectedRow - 1)
         case kVK_DownArrow: select(table.selectedRow + 1)
@@ -1073,6 +1095,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case let .windowCommand(command): return .window(command.rawValue)
         case .createCalendarEvent: return .createCalendarEvent
         case .scheduleCommand: return .mySchedule
+        case .switchWindows: return .switchWindows
         case .menuSearch(""): return .searchMenuItems
         case .fileCommand: return .searchFiles
         case .emojiCommand: return .emojiPicker
@@ -1113,6 +1136,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .quickAI: return .quickAICommand
         case .createCalendarEvent: return .createCalendarEvent
         case .mySchedule: return .scheduleCommand
+        case .switchWindows: return .switchWindows
         case .searchMenuItems: return .menuSearch("")
         case .searchFiles: return .fileCommand
         case .emojiPicker: return .emojiCommand
@@ -1291,6 +1315,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             choices = [(command.rawValue, #selector(openSelection))]
         } else if case .calculation = selectedResult {
             choices = [(CalculatorAnswer.copyTitle, #selector(openSelection))]
+        } else if case .switchWindows = selectedResult {
+            choices = [(WindowSwitcher.title, #selector(openSelection))]
         } else if case .menuSearch = selectedResult {
             choices = [(MenuItemSearch.title, #selector(openSelection))]
         } else if case let .queryAction(action) = selectedResult {
@@ -1710,6 +1736,24 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
     }
 
+    private func showWindows(_ query: String = "") {
+        let request = UUID()
+        windowRequest = request
+        switchableWindows = []
+        loadingWindows = AXIsProcessTrusted()
+        field.stringValue = query
+        field.placeholderString = WindowSwitcher.placeholder
+        panel.makeFirstResponder(field)
+        refresh()
+        guard loadingWindows else { return }
+        WindowSwitcher.load(applications: NSWorkspace.shared.runningApplications) { [weak self] windows in
+            guard let self, self.windowRequest == request else { return }
+            self.switchableWindows = windows
+            self.loadingWindows = false
+            self.refresh()
+        }
+    }
+
     private func showMenuItems(_ term: String) {
         let request = UUID()
         menuRequest = request
@@ -1820,6 +1864,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         if case .screenshotSearch = selectedResult { openScreenshotSearch(); return }
         if case .screenshotLatest = selectedResult { pasteLatestScreenshot(); return }
+        if case .switchWindows = selectedResult { showWindows(); return }
+        if case let .switchWindow(window) = selectedResult {
+            if window.activate() { dismiss() } else { footer.stringValue = "This window is no longer available." }
+            return
+        }
         if case let .menuSearch(term) = selectedResult { showMenuItems(term); return }
         if case .menuSettings = selectedResult {
             if NSWorkspace.shared.open(MenuItemSearch.settingsURL) { dismiss() }
@@ -2453,6 +2502,14 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 label.centerYAnchor.constraint(equalTo: container.centerYAnchor)
             ])
             return container
+        case .switchWindows:
+            title = WindowSwitcher.title
+            type = "Command"
+            icon = NSImage(systemSymbolName: "macwindow.on.rectangle", accessibilityDescription: nil)
+        case let .switchWindow(window):
+            title = window.title
+            type = window.application
+            icon = window.owner.icon
         case .menuSearch:
             title = MenuItemSearch.title
             type = "Command"
@@ -2597,6 +2654,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         let source: String?
         switch matches[row] {
+        case .switchWindows: source = WindowSwitcher.category
         case .menuSearch: source = MenuItemSearch.category
         case let .queryAction(action): source = action.source
         case .createSnippet, .searchSnippets, .exportSnippets, .importSnippets: source = "Snippets"

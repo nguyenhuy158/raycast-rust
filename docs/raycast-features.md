@@ -69,7 +69,8 @@ See the [MVP acceptance checklist](mvp.md) for runtime evidence.
 - [ ] [Settings UI](https://manual.raycast.com/settings) — open Settings with Command–comma or from root search. Record a global launcher hotkey or restore Control–Option–Space. Edit or clear assigned command hotkeys, control clipboard recording and excluded apps, and configure sequential paste timing and newlines. Additional Raycast settings remain open.
 - [ ] [Import and export preferences](https://manual.raycast.com/import-export)
 - [x] Search Menu Items in the active application, including nested menu paths and disabled items. Requires macOS Accessibility permission. [Navigation](https://manual.raycast.com/navigation)
-- [ ] Switch Windows in [Navigation](https://manual.raycast.com/navigation)
+- [x] Switch Windows lists titled windows from regular applications, filters by window or application name, and activates the selected window. Accessibility settings are accessible from the command. [Navigation](https://manual.raycast.com/navigation)
+- [ ] Switch Windows additional actions for minimize, close, fullscreen and hiding the application.
 
 ## Other built-in tools
 
