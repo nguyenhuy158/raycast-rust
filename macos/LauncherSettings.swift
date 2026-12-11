@@ -10,7 +10,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private static let invalidHint = "Include Control, Option or Command, or press a function key."
     private static let inset: CGFloat = 22
     private static let spacing: CGFloat = 12
-    private static let size = NSSize(width: 490, height: 540)
+    private static let size = NSSize(width: 490, height: 584)
     private let focusStore: FocusStore
     private let focusSnooze = NSPopUpButton()
     private let restoreHiddenApps = NSButton(checkboxWithTitle: FocusStore.restoreTitle, target: nil, action: nil)
@@ -25,6 +25,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private static let recognitionModeTitle = "Recognition Mode"
     private let recognition = NSButton(checkboxWithTitle: LauncherSettings.recognitionTitle, target: nil, action: nil)
     private let recognitionMode = NSPopUpButton()
+    private let retention = NSPopUpButton()
     private let primaryAction = NSPopUpButton()
     private let exclusions = NSPopUpButton()
     private let removeExclusion = NSButton(title: "Remove", target: nil, action: nil)
@@ -90,6 +91,13 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         recognitionMode.target = self
         recognitionMode.action = #selector(changeRecognitionMode)
         let recognitionRow = NSStackView(views: [recognition, NSTextField(labelWithString: Self.recognitionModeTitle), recognitionMode])
+        let retentionLabel = ClipboardHistory.Retention.title
+        retention.addItems(withTitles: ClipboardHistory.Retention.allCases.map(\.rawValue))
+        retention.selectItem(withTitle: history.retention.rawValue)
+        retention.setAccessibilityLabel(retentionLabel)
+        retention.target = self
+        retention.action = #selector(changeRetention)
+        let retentionRow = NSStackView(views: [NSTextField(labelWithString: retentionLabel), retention])
         let primaryLabel = ClipboardHistory.PrimaryAction.label
         primaryAction.addItems(withTitles: ClipboardHistory.PrimaryAction.allCases.map(\.rawValue))
         primaryAction.selectItem(withTitle: history.primaryAction.rawValue)
@@ -125,7 +133,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         restoreHiddenApps.state = focusStore.restoresHiddenApps ? .on : .off
         restoreHiddenApps.target = self
         restoreHiddenApps.action = #selector(changeRestoreHiddenApps)
-        let stack = NSStackView(views: [row, hint, commandRow, recordingRow, recognitionRow, excludedLabel, excludeRow, sourceHint, primaryRow, plainText, updateHistory, timeoutRow, newline, snoozeRow, restoreHiddenApps])
+        let stack = NSStackView(views: [row, hint, commandRow, recordingRow, recognitionRow, excludedLabel, excludeRow, sourceHint, retentionRow, primaryRow, plainText, updateHistory, timeoutRow, newline, snoozeRow, restoreHiddenApps])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = Self.spacing
@@ -149,6 +157,15 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         guard let duration = FocusStore.SnoozeDuration(rawValue: focusSnooze.selectedTag()) else { return }
         focusStore.snoozeDuration = duration
         didChange()
+    }
+
+    @objc private func changeRetention() {
+        guard let title = retention.titleOfSelectedItem, let policy = ClipboardHistory.Retention(rawValue: title) else { return }
+        do { try history.setRetention(policy) }
+        catch {
+            retention.selectItem(withTitle: history.retention.rawValue)
+            clipboardStatus.stringValue = error.localizedDescription
+        }
     }
 
     @objc private func changePrimaryAction() {
