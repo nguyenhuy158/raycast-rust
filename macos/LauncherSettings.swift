@@ -11,6 +11,10 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private static let inset: CGFloat = 22
     private static let spacing: CGFloat = 12
     private static let size = NSSize(width: 490, height: 624)
+    private static let rootFilesPreference = "includeFilesInRootSearch"
+    private static let rootFilesTitle = "Include Files in Root Search"
+    static var includesRootFiles: Bool { UserDefaults.standard.object(forKey: rootFilesPreference) as? Bool ?? true }
+    private let includeRootFiles = NSButton(checkboxWithTitle: LauncherSettings.rootFilesTitle, target: nil, action: nil)
     private let focusStore: FocusStore
     private let focusSnooze = NSPopUpButton()
     private let restoreHiddenApps = NSButton(checkboxWithTitle: FocusStore.restoreTitle, target: nil, action: nil)
@@ -136,7 +140,11 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         restoreHiddenApps.target = self
         restoreHiddenApps.action = #selector(changeRestoreHiddenApps)
         let folders = NSButton(title: FileSearchScopeSettings.title, target: self, action: #selector(showFileScopes))
-        let stack = NSStackView(views: [row, hint, commandRow, recordingRow, recognitionRow, excludedLabel, excludeRow, sourceHint, retentionRow, primaryRow, plainText, updateHistory, timeoutRow, newline, snoozeRow, restoreHiddenApps, folders])
+        includeRootFiles.state = Self.includesRootFiles ? .on : .off
+        includeRootFiles.target = self
+        includeRootFiles.action = #selector(changeRootFiles)
+        let fileOptions = NSStackView(views: [includeRootFiles, folders])
+        let stack = NSStackView(views: [row, hint, commandRow, recordingRow, recognitionRow, excludedLabel, excludeRow, sourceHint, retentionRow, primaryRow, plainText, updateHistory, timeoutRow, newline, snoozeRow, restoreHiddenApps, fileOptions])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = Self.spacing
@@ -152,6 +160,11 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         refreshClipboard()
         panel.center()
         display()
+    }
+
+    @objc private func changeRootFiles() {
+        UserDefaults.standard.set(includeRootFiles.state == .on, forKey: Self.rootFilesPreference)
+        didChange()
     }
 
     @objc private func changeRestoreHiddenApps() { focusStore.restoresHiddenApps = restoreHiddenApps.state == .on }

@@ -211,6 +211,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private var snippetEditor: SnippetEditor?
     private let snippetLibrary = SnippetLibrary()
     private lazy var snippetExpansion = SnippetExpansion(snippetLibrary, history: history.snippetHistory)
+    private var automaticFallbackRow: Int?
+    private static let inlineFileLimit = 5
     private let fileSearch = FileSearch()
     private lazy var screenshotStore = ScreenshotStore()
     private var screenshotPicker: ScreenshotPicker?
@@ -615,7 +617,35 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         table.scroll(origin)
     }
 
+    private func addInlineFiles(for query: String, at index: Int) {
+        guard LauncherSettings.includesRootFiles else { return }
+        fileSearch.find(query) { [weak self] files, _ in
+            guard let self, self.isRoot, self.field.stringValue == query, LauncherSettings.includesRootFiles,
+                  !files.isEmpty else { return }
+            let applications = Set(self.matches.indices.compactMap { self.application(at: $0)?.path })
+            let results = files.lazy.filter { !applications.contains($0.url.path) }.prefix(Self.inlineFileLimit).map(SearchResult.file)
+            guard !results.isEmpty else { return }
+            let selected = self.table.selectedRow
+            let preferFile = self.automaticFallbackRow == selected && self.actionPanel == nil
+            let visible = self.table.visibleRect
+            let firstVisible = self.table.rows(in: visible).location
+            self.matches.insert(contentsOf: results, at: index)
+            self.table.insertRows(at: IndexSet(integersIn: index..<(index + results.count)), withAnimation: [])
+            if preferFile {
+                self.select(index)
+            } else if selected >= index {
+                self.table.selectRowIndexes(IndexSet(integer: selected + results.count), byExtendingSelection: false)
+            }
+            if firstVisible != NSNotFound, firstVisible >= index {
+                self.table.scroll(NSPoint(x: visible.minX, y: visible.minY + self.table.rect(ofRow: index + results.count).minY - self.table.rect(ofRow: index).minY))
+            }
+        }
+    }
+
     private func refresh() {
+        fileSearch.cancel()
+        automaticFallbackRow = nil
+        var inlineFileRow: Int?
         panel.filePreview.close(returnToSearch: false)
         closeActions()
         let query = field.stringValue
@@ -850,6 +880,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 if QueryAction.localPath(query) != nil { matches.insert(.queryAction(.openPath), at: 0) }
+                inlineFileRow = matches.count + 1
                 matches.append(.queryHeading("Use “" + query + "” with…"))
                 if !QueryAction.files.rawValue.localizedCaseInsensitiveContains(query) { matches.append(.queryAction(.files)) }
                 matches.append(.queryAction(.google))
@@ -885,6 +916,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             section.stringValue = Quicklink.searchTitle
             footer.stringValue = quicklinkError ?? (matches.isEmpty ? "No matching Quicklinks" : "Return to open · Esc to return")
         }
+        if let inlineFileRow {
+            if inlineFileRow == 1 { automaticFallbackRow = table.selectedRow }
+            addInlineFiles(for: query, at: inlineFileRow)
+        }
         actions.isEnabled = browsingQuicklinks || browsingSnippets || browsingHistory || hasResults
         openButton.isEnabled = hasResults || (browsingHistory && !history.active)
         updatePrimaryAction()
@@ -905,9 +940,13 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         return nil
     }
 
-    func tableViewSelectionDidChange(_ notification: Notification) { updatePrimaryAction() }
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        automaticFallbackRow = nil
+        updatePrimaryAction()
+    }
 
     private func updatePrimaryAction() {
+        if isRoot, footer.toolTip != nil { footer.stringValue = shortcutHint ?? "" }
         footer.toolTip = nil
         if browsingHistory { clipboardDetail.show(selectedClip) }
         let title: String
@@ -1041,7 +1080,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
             return true
         }
-        if browsingFiles, case .file = selectedResult {
+        if case .file = selectedResult {
             let modifiers = NSApp.currentEvent?.modifierFlags ?? []
             if FilePreview.opens(key: key, modifiers: modifiers, listFocused: panel.firstResponder === table) {
                 quickLookFile()
@@ -1333,7 +1372,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             if case let .noteDocument(document) = selectedResult {
                 choices = [("Open Note", #selector(openSelection)), (document.pinnedAt == nil ? FloatingNote.pinTitle : FloatingNote.unpinTitle, #selector(toggleSelectedNotePin))]
             } else { choices = [] }
-        } else if browsingFiles {
+        } else if case .file = selectedResult {
             choices = [("Open", #selector(openSelection)), (FilePreview.title, #selector(quickLookFile)), (FileViewer.revealTitle(), #selector(revealFile))]
         } else if browsingSnippets || selectedSnippet != nil {
             var items: [(String, Selector)] = []
@@ -1469,7 +1508,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             item.target = self
         }
         if noteSearchID != nil { menu.items.first { $0.action == #selector(toggleSelectedNotePin) }?.keyEquivalent = "." }
-        if browsingFiles { menu.items.first { $0.action == #selector(quickLookFile) }?.keyEquivalent = "y" }
+        if case .file = selectedResult { menu.items.first { $0.action == #selector(quickLookFile) }?.keyEquivalent = "y" }
         if browsingSchedule { menu.items.first { $0.action == #selector(joinSelectedEvent) }?.keyEquivalent = "\r" }
         if browsingHistory {
             let keys: [Selector: String] = [#selector(alternateClipboardAction): "\r", #selector(renameEntry): "e", #selector(pinEntry): ".", #selector(deleteEntry): "x"]
@@ -1776,7 +1815,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         guard case let .file(file) = selectedResult else { return }
         let urls = matches.compactMap { result -> URL? in if case let .file(item) = result { return item.url }; return nil }
         panel.filePreview.show(urls: urls, selected: file.url) { [weak self] selected in
-            guard let self, self.browsingFiles, self.panel.isVisible, NSApp.isActive else { return }
+            guard let self, (self.browsingFiles || self.isRoot), self.panel.isVisible, NSApp.isActive else { return }
             if let selected, let row = self.matches.firstIndex(where: { result in
                 if case let .file(item) = result { return item.url == selected }
                 return false
