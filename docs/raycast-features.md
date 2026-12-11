@@ -70,7 +70,7 @@ See the [MVP acceptance checklist](mvp.md) for runtime evidence.
 - [ ] [Import and export preferences](https://manual.raycast.com/import-export)
 - [x] Search Menu Items in the active application, including nested menu paths and disabled items. Requires macOS Accessibility permission. [Navigation](https://manual.raycast.com/navigation)
 - [x] Switch Windows lists titled windows from regular applications, filters by window or application name, and activates the selected window. Accessibility settings are accessible from the command. [Navigation](https://manual.raycast.com/navigation)
-- [ ] Switch Windows additional actions for minimize, close, fullscreen and hiding the application.
+- [x] Switch Windows supports Minimize (⌘M), Close (⇧⌘W), Enter/Exit Fullscreen (⌘F), and Hide Application (⌘H) from the results list and Actions panel.
 
 ## Other built-in tools
 

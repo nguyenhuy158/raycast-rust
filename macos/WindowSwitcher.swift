@@ -11,6 +11,52 @@ struct SwitchableWindow {
         query.isEmpty || title.localizedStandardContains(query) || application.localizedStandardContains(query)
     }
 
+    enum Action: CaseIterable {
+        case minimize, close, fullscreen, hide
+
+        var key: String {
+            switch self {
+            case .minimize: return "m"
+            case .close: return "w"
+            case .fullscreen: return "f"
+            case .hide: return "h"
+            }
+        }
+        static func matching(_ event: NSEvent) -> Self? {
+            let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            return allCases.first { $0.key == event.charactersIgnoringModifiers?.lowercased() && $0.modifiers == flags }
+        }
+        var modifiers: NSEvent.ModifierFlags { self == .close ? [.command, .shift] : .command }
+    }
+
+    private static let fullscreenKey = "AXFullScreen"
+    func label(for action: Action) -> String {
+        switch action {
+        case .minimize: return "Minimize Window"
+        case .close: return "Close Window"
+        case .fullscreen: return WindowSwitcher.attribute(element, Self.fullscreenKey) as? Bool == true ? "Exit Fullscreen" : "Enter Fullscreen"
+        case .hide: return "Hide Application"
+        }
+    }
+
+    func perform(_ action: Action) -> Bool {
+        guard AXIsProcessTrusted(), !owner.isTerminated,
+              WindowSwitcher.attribute(element, kAXRoleAttribute) as? String == kAXWindowRole else { return false }
+        switch action {
+        case .minimize:
+            return AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success
+        case .close:
+            guard let button = WindowSwitcher.attribute(element, kAXCloseButtonAttribute), CFGetTypeID(button) == AXUIElementGetTypeID() else { return false }
+            return AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) == .success
+        case .fullscreen:
+            guard let current = WindowSwitcher.attribute(element, Self.fullscreenKey) as? Bool else { return false }
+            return AXUIElementSetAttributeValue(element, Self.fullscreenKey as CFString, current ? kCFBooleanFalse : kCFBooleanTrue) == .success
+        case .hide:
+            let application = AXUIElementCreateApplication(owner.processIdentifier)
+            return AXUIElementSetAttributeValue(application, kAXHiddenAttribute as CFString, kCFBooleanTrue) == .success
+        }
+    }
+
     func activate() -> Bool {
         guard !owner.isTerminated, AXIsProcessTrusted() else { return false }
         if WindowSwitcher.attribute(element, kAXMinimizedAttribute) as? Bool == true {

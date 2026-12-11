@@ -665,7 +665,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             table.reloadData()
             if !matches.isEmpty { select(0) }
             openButton.isEnabled = !matches.isEmpty
-            actions.isEnabled = false
+            actions.isEnabled = trusted && !matches.isEmpty
             footer.stringValue = !trusted ? "Allow Accessibility access to switch windows." : loadingWindows ? "Reading windows…" : matches.isEmpty ? "No matching windows" : ""
             updatePrimaryAction()
             return
@@ -1008,6 +1008,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if let actionPanel {
             return actionPanel.handle(key, modifiers: NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? [])
         }
+        if case let .switchWindow(window) = selectedResult, let event = NSApp.currentEvent,
+           let action = SwitchableWindow.Action.matching(event) {
+            if !event.isARepeat { performWindowAction(action, on: window) }
+            return true
+        }
         if key == kVK_ANSI_Period, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
            case .noteDocument = selectedResult { toggleSelectedNotePin(); return true }
         if let editor = snippetEditor {
@@ -1346,6 +1351,15 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             choices = [(command.rawValue, #selector(openSelection))]
         } else if case .calculation = selectedResult {
             choices = [(CalculatorAnswer.copyTitle, #selector(openSelection))]
+        } else if case let .switchWindow(window) = selectedResult {
+            menu.addItem(withTitle: WindowSwitcher.action, action: #selector(openSelection), keyEquivalent: "").target = self
+            for action in SwitchableWindow.Action.allCases {
+                let item = menu.addItem(withTitle: window.label(for: action), action: #selector(selectedWindowAction(_:)), keyEquivalent: action.key)
+                item.target = self
+                item.keyEquivalentModifierMask = action.modifiers
+                item.representedObject = action
+            }
+            choices = []
         } else if case .switchWindows = selectedResult {
             choices = [(WindowSwitcher.title, #selector(openSelection))]
         } else if case .menuSearch = selectedResult {
@@ -1775,6 +1789,16 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 } catch { status.stringValue = error.localizedDescription }
             }
         }
+    }
+
+    @objc private func selectedWindowAction(_ sender: NSMenuItem) {
+        guard case let .switchWindow(window) = selectedResult, let action = sender.representedObject as? SwitchableWindow.Action else { return }
+        performWindowAction(action, on: window)
+    }
+
+    private func performWindowAction(_ action: SwitchableWindow.Action, on window: SwitchableWindow) {
+        guard window.perform(action) else { footer.stringValue = "This window action is unavailable."; return }
+        showWindows(field.stringValue)
     }
 
     private func showWindows(_ query: String = "") {
