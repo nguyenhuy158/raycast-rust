@@ -10,6 +10,7 @@ final class FileContentSearchSettings: NSStackView {
     private let status = NSTextField(wrappingLabelWithString: "")
     private let settings = NSButton(title: "Open Spotlight Settings", target: nil, action: nil)
     private var request = UUID()
+    private var covered = false
 
     var enabled: Bool {
         get { toggle.state == .on }
@@ -20,6 +21,8 @@ final class FileContentSearchSettings: NSStackView {
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
+        toggle.target = self
+        toggle.action = #selector(change)
         settings.target = self
         settings.action = #selector(openSettings)
         status.textColor = .secondaryLabelColor
@@ -33,7 +36,6 @@ final class FileContentSearchSettings: NSStackView {
         let token = UUID()
         request = token
         toggle.isEnabled = false
-        settings.isHidden = true
         status.stringValue = "Checking Spotlight coverage…"
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let covered = !urls.isEmpty && urls.allSatisfy { url in
@@ -45,13 +47,13 @@ final class FileContentSearchSettings: NSStackView {
             DispatchQueue.main.async {
                 guard let self, self.request == token else { return }
                 self.toggle.isEnabled = covered || self.enabled
-                self.settings.isHidden = covered
+                self.covered = covered
                 self.status.stringValue = covered ? "Also match text indexed inside files." : Self.guidance
             }
         }
     }
 
-
+    @objc private func change() { toggle.isEnabled = covered || enabled }
 
     @objc private func openSettings() {
         NSWorkspace.shared.open(Self.settingsURL)

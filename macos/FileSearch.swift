@@ -160,8 +160,12 @@ final class FileSearch {
     }
 
     func find(_ text: String, completion: @escaping ([FoundFile], String?) -> Void) {
-        cancel()
         let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        gather(term, includeContent: contentSearchEnabled, supplemental: nil, completion: completion)
+    }
+
+    private func gather(_ term: String, includeContent: Bool, supplemental: [FoundFile]?, completion: @escaping ([FoundFile], String?) -> Void) {
+        cancel()
         let recent = term.isEmpty
         let folders = scopes
         guard !folders.isEmpty else { completion([], "Choose a search folder in Settings."); return }
@@ -171,7 +175,7 @@ final class FileSearch {
             request.predicate = NSPredicate(format: "%K > %@ AND %K == %@", kMDItemLastUsedDate as String, Date.distantPast as NSDate, kMDItemContentTypeTree as String, UTType.data.identifier)
             request.sortDescriptors = [NSSortDescriptor(key: kMDItemLastUsedDate as String, ascending: false)]
         } else {
-            request.predicate = Self.predicate(for: term, includeContent: contentSearchEnabled)
+            request.predicate = Self.predicate(for: term, includeContent: includeContent)
             request.sortDescriptors = [NSSortDescriptor(key: NSMetadataItemFSNameKey, ascending: true)]
         }
         query = request
@@ -186,7 +190,13 @@ final class FileSearch {
                 self.finishRecents(candidates, request: request, emptyMessage: "No recently used files", completion: completion)
                 return
             }
-            let files = rankFilePaths(paths: candidates.map { $0.url.path }, query: term).map { candidates[Int($0)] }
+            if includeContent && request.resultCount > Self.candidateLimit {
+                self.gather(term, includeContent: false, supplemental: candidates, completion: completion)
+                return
+            }
+            let names = Set(candidates.map(\.url))
+            let combined = candidates + (supplemental ?? []).filter { !names.contains($0.url) }
+            let files = Self.ranked(combined, term: term)
             self.cancel()
             completion(files, files.isEmpty ? "No matching files in Spotlight" : nil)
         }
@@ -194,11 +204,20 @@ final class FileSearch {
             guard let self, let request, self.query === request else { return }
             if !request.start() {
                 if recent { self.finishRecents([], request: request, emptyMessage: "Spotlight search is unavailable", completion: completion) }
-                else { self.cancel(); completion([], "Spotlight search is unavailable") }
+                else {
+                    let files = Self.ranked(supplemental ?? [], term: term)
+                    self.cancel()
+                    completion(files, files.isEmpty ? "Spotlight search is unavailable" : nil)
+                }
             }
         }
         pending = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.debounce, execute: work)
+        if supplemental == nil { DispatchQueue.main.asyncAfter(deadline: .now() + Self.debounce, execute: work) }
+        else { DispatchQueue.main.async(execute: work) }
+    }
+
+    private static func ranked(_ candidates: [FoundFile], term: String) -> [FoundFile] {
+        rankFilePaths(paths: candidates.map { $0.url.path }, query: term).map { candidates[Int($0)] }
     }
 
     deinit { cancel() }

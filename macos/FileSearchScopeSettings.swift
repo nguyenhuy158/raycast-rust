@@ -2,8 +2,9 @@ import AppKit
 
 final class FileSearchScopeSettings: NSObject {
     static let title = "File Search Folders"
-    private static let width: CGFloat = 400
+    static let width: CGFloat = 400
     let search: FileSearch
+    private let content = FileContentSearchSettings()
     private let folders = NSPopUpButton()
     private let remove = NSButton()
     private var draft = [URL]()
@@ -25,10 +26,11 @@ final class FileSearchScopeSettings: NSObject {
         let reset = NSButton(title: "Restore Defaults", target: self, action: #selector(restoreDefaults))
         folders.setAccessibilityLabel("Search folders")
         let buttons = NSStackView(views: [add, remove, reset])
-        let stack = NSStackView(views: [folders, buttons])
+        let stack = NSStackView(views: [folders, buttons, content])
         stack.orientation = .vertical
         stack.alignment = .leading
         folders.widthAnchor.constraint(equalToConstant: Self.width).isActive = true
+        content.enabled = search.contentSearchEnabled
         draft = search.scopes
         update()
         stack.frame.size = stack.fittingSize
@@ -38,6 +40,7 @@ final class FileSearchScopeSettings: NSObject {
             guard let self else { return }
             if response == .alertFirstButtonReturn {
                 if self.draft == self.search.defaultScopes { self.search.resetScopes() } else { self.search.setScopes(self.draft) }
+                self.search.contentSearchEnabled = self.content.enabled
                 changed()
             }
             self.sheet = nil
@@ -45,6 +48,7 @@ final class FileSearchScopeSettings: NSObject {
     }
 
     private func update() {
+        content.checkCoverage(draft)
         folders.removeAllItems()
         folders.addItems(withTitles: draft.map { ($0.path as NSString).abbreviatingWithTildeInPath })
         remove.isEnabled = !draft.isEmpty
@@ -76,6 +80,7 @@ final class FileSearchScopeSettings: NSObject {
     }
 
     @objc private func restoreDefaults() {
+        content.enabled = false
         draft = search.defaultScopes
         update()
     }
