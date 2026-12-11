@@ -27,7 +27,7 @@ final class FloatingNote: NSObject, NSTextViewDelegate, NSWindowDelegate {
     static let pinTitle = "Pin Note"
     static let unpinTitle = "Unpin Note"
     private let pinButton = NSButton()
-    private let editor = NSTextView()
+    private let editor = NoteEditor()
     private let panel = NotePanel(contentRect: NSRect(origin: .zero, size: size),
                                 styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
     let library: NoteLibrary
@@ -77,7 +77,20 @@ final class FloatingNote: NSObject, NSTextViewDelegate, NSWindowDelegate {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         panel.contentView = scroll
-        editor.isRichText = false
+        editor.isRichText = true
+        editor.importsGraphics = false
+        editor.registerForDraggedTypes(NoteImages.types + [.string])
+        editor.insertImage = { [weak self] source, range in
+            guard let self, let opened = self.opened, let storage = self.editor.textStorage else { return false }
+            do {
+                let attachment = try NoteImages.save(source, beside: opened)
+                guard self.editor.shouldChangeText(in: range, replacementString: attachment.string) else { return false }
+                storage.replaceCharacters(in: range, with: attachment)
+                self.editor.setSelectedRange(NSRange(location: range.location + attachment.length, length: 0))
+                self.editor.didChangeText()
+                return true
+            } catch { NSApp.presentError(error); return false }
+        }
         editor.allowsUndo = true
         editor.isVerticallyResizable = true
         editor.autoresizingMask = [.width]
@@ -145,7 +158,7 @@ final class FloatingNote: NSObject, NSTextViewDelegate, NSWindowDelegate {
             try library.remember(url)
             saveTimer?.invalidate()
             editor.undoManager?.removeAllActions()
-            editor.string = text
+            editor.textStorage?.setAttributedString(NoteImages.display(text, beside: url))
             editor.setSelectedRange(NSRange(location: 0, length: 0))
             opened = url
             format()
@@ -163,7 +176,8 @@ final class FloatingNote: NSObject, NSTextViewDelegate, NSWindowDelegate {
         let source = editor.string as NSString
         storage.beginEditing()
         let body = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        storage.setAttributes([.font: body, .foregroundColor: NSColor.textColor], range: NSRange(location: 0, length: source.length))
+        storage.removeAttribute(.paragraphStyle, range: NSRange(location: 0, length: source.length))
+        storage.addAttributes([.font: body, .foregroundColor: NSColor.textColor], range: NSRange(location: 0, length: source.length))
         var offset = 0
         while offset < source.length {
             let range = source.lineRange(for: NSRange(location: offset, length: 0))
@@ -193,7 +207,7 @@ final class FloatingNote: NSObject, NSTextViewDelegate, NSWindowDelegate {
     func save() -> Bool {
         guard dirty, let opened else { return true }
         do {
-            try library.save(editor.string, to: opened)
+            try library.save(NoteImages.markdown(editor.attributedString()), to: opened)
             dirty = false
             return true
         } catch { NSApp.presentError(error); return false }
