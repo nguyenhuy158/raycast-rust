@@ -1,5 +1,20 @@
 import AppKit
 
+enum EmojiPrimaryAction: String, CaseIterable {
+    case paste = "Paste to Active App"
+    case copy = "Copy to Clipboard"
+    static let label = "Emoji Primary Action"
+    private static let key = "emoji.primaryAction"
+
+    static func read(from defaults: UserDefaults = .standard) -> Self {
+        defaults.string(forKey: key).flatMap(Self.init(rawValue:)) ?? .paste
+    }
+
+    func save(to defaults: UserDefaults = .standard) { defaults.set(rawValue, forKey: Self.key) }
+
+    func available(canInsert: Bool) -> Self { canInsert ? self : .copy }
+}
+
 private final class EmojiTile: NSCollectionViewItem {
     static let id = NSUserInterfaceItemIdentifier("EmojiTile")
     private static let cornerRadius: CGFloat = 8
