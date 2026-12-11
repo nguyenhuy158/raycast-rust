@@ -6,6 +6,8 @@ enum QueryAction: String {
     case google = "Search Google"
     case dictionary = "Define Word"
 
+    var title: String { self == .openPath ? FileViewer.revealTitle() : rawValue }
+
     var icon: NSImage? {
         let symbol: String
         let colors: [NSColor]

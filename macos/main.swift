@@ -926,7 +926,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .menuSettings: title = MenuItemSearch.settingsTitle
         case .menuItem: title = MenuItemSearch.runTitle
         case .queryHeading: title = ""
-        case .queryAction(let action): title = action.rawValue
+        case .queryAction(let action): title = action.title
         case .snippet: title = canInsert ? "Paste Snippet" : "Copy Snippet"
         case .exportSnippets, .importSnippets, .createSnippet, .searchSnippets: title = "Open Command"
         case let .emoji(item):
@@ -1399,7 +1399,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         } else if case .menuSearch = selectedResult {
             choices = [(MenuItemSearch.title, #selector(openSelection))]
         } else if case let .queryAction(action) = selectedResult {
-            choices = [(action.rawValue, #selector(openSelection))]
+            choices = [(action.title, #selector(openSelection))]
         } else if browsingEmoji, case let .emoji(item) = selectedResult {
             var list: [(String, Selector)] = canInsert ? [("Insert Emoji", #selector(openSelection))] : []
             list.append(("Copy Emoji", #selector(copyEmoji)))
@@ -2027,7 +2027,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if case let .queryAction(action) = selectedResult {
             if action == .files { showFiles(field.stringValue); return }
             if action.open(query: field.stringValue) { dismiss() }
-            else { footer.stringValue = "Could not open " + action.rawValue }
+            else { footer.stringValue = "Could not open " + action.title }
             return
         }
         if case let .searchSnippets(query) = selectedResult {
@@ -2656,7 +2656,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             type = item.enabled ? item.path : item.path + " · Disabled"
             icon = NSImage(systemSymbolName: "menubar.rectangle", accessibilityDescription: nil)
         case let .queryAction(action):
-            title = action.rawValue
+            title = action.title
             type = action == .google ? "Quicklink" : "Command"
             icon = action.icon
         case .application:
