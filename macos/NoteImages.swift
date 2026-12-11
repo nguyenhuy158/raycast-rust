@@ -110,6 +110,21 @@ final class NoteEditor: NSTextView {
 
     override func paste(_ sender: Any?) { _ = readSelection(from: .general) }
 
+    private var imageDragSequence: Int?
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        imageDragSequence = sender.draggingSourceOperationMask.contains(.copy) && NoteImages.source(sender.draggingPasteboard) != nil ? sender.draggingSequenceNumber : nil
+        return imageDragSequence != nil ? .copy : super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        imageDragSequence == sender.draggingSequenceNumber ? .copy : super.draggingUpdated(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        imageDragSequence == sender.draggingSequenceNumber || super.prepareForDragOperation(sender)
+    }
+
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard let source = NoteImages.source(sender.draggingPasteboard) else { return super.performDragOperation(sender) }
         let point = convert(sender.draggingLocation, from: nil)

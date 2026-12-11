@@ -98,6 +98,7 @@ final class FloatingNote: NSObject, NSTextViewDelegate, NSWindowDelegate {
         editor.textContainerInset = NSSize(width: Self.inset, height: Self.inset)
         editor.setAccessibilityLabel("Markdown note")
         editor.delegate = self
+        editor.frame = NSRect(origin: .zero, size: scroll.contentSize)
         scroll.documentView = editor
         panel.center()
     }

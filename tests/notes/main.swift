@@ -13,7 +13,10 @@ func editor(for note: FloatingNote) -> (NSPanel, NSTextView) {
     note.show()
     let panel = app.windows.first { $0.isVisible && $0.contentView is NSScrollView } as! NSPanel
     let scroll = panel.contentView as! NSScrollView
-    return (panel, scroll.documentView as! NSTextView)
+    panel.contentView?.layoutSubtreeIfNeeded()
+    let editor = scroll.documentView as! NSTextView
+    precondition(editor.bounds.width == scroll.contentSize.width && editor.bounds.width > 0)
+    return (panel, editor)
 }
 let second = "# Project outline\nBody with a unique keyword"
 if let savedPath = CommandLine.arguments.dropFirst().first {
