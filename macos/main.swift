@@ -112,6 +112,19 @@ private enum ApplicationCopy: String, CaseIterable {
     }
 }
 
+private final class ResultScrollView: NSScrollView {
+    private static let visibilityPreference = "AppleShowScrollBars"
+    private static let alwaysVisible = "Always"
+
+    override var scrollerStyle: NSScroller.Style {
+        get { super.scrollerStyle }
+        set {
+            let always = UserDefaults.standard.string(forKey: Self.visibilityPreference) == Self.alwaysVisible
+            super.scrollerStyle = always ? .legacy : .overlay
+        }
+    }
+}
+
 private class LauncherPanel: NSPanel {
     let filePreview = FilePreview()
     override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { !filePreview.urls.isEmpty }
@@ -366,8 +379,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         table.target = self
         table.doubleAction = #selector(openSelection)
         table.setAccessibilityLabel("Applications")
-        let scroll = NSScrollView()
-        scroll.scrollerStyle = .overlay
+        let scroll = ResultScrollView()
+        scroll.scrollerStyle = NSScroller.preferredScrollerStyle
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = table
