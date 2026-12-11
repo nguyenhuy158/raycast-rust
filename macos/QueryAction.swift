@@ -17,13 +17,16 @@ enum QueryAction: String {
             .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: colors))
     }
 
+    private static let browserName: String = {
+        guard let url = URL(string: "https://www.google.com"),
+              let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return "Default Browser" }
+        return app.deletingPathExtension().lastPathComponent
+    }()
+
     var source: String {
         switch self {
         case .files: return "File Search"
-        case .google:
-            guard let url = URL(string: "https://www.google.com"),
-                  let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return "Default Browser" }
-            return app.deletingPathExtension().lastPathComponent
+        case .google: return Self.browserName
         case .dictionary: return "Dictionary"
         }
     }
