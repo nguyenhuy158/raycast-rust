@@ -11,20 +11,22 @@ struct Favorites {
     static let title = "Favorites"
     static let addTitle = "Add to Favorites"
     static let removeTitle = "Remove from Favorites"
-    private static let defaultsKey = "launcherFavorites"
+    static let rootKey = "launcherFavorites"
+    private let defaultsKey: String
     private let defaults: UserDefaults
     private(set) var ids: [FavoriteID]
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, key: String = Self.rootKey) {
         self.defaults = defaults
-        ids = defaults.data(forKey: Self.defaultsKey).flatMap {
+        defaultsKey = key
+        ids = defaults.data(forKey: key).flatMap {
             try? PropertyListDecoder().decode([FavoriteID].self, from: $0)
         } ?? []
     }
 
     mutating func toggle(_ id: FavoriteID) throws {
         let next = ids.contains(id) ? ids.filter { $0 != id } : ids + [id]
-        defaults.set(try PropertyListEncoder().encode(next), forKey: Self.defaultsKey)
+        defaults.set(try PropertyListEncoder().encode(next), forKey: defaultsKey)
         ids = next
     }
 

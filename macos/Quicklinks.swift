@@ -7,6 +7,9 @@ struct Quicklink: Codable, Equatable {
     }
     private enum CodingKeys: String, CodingKey { case name, target, application, iconName, openWith, identity }
     static let placeholder = "{query}"
+    static let pinsKey = "quicklinkLibraryPins"
+    static let pinTitle = "Pin Quicklink"
+    static let unpinTitle = "Unpin Quicklink"
     static let searchTitle = "Search Quicklinks"
     static let copyNameTitle = "Copy Name"
     static let copyLinkTitle = "Copy Link"

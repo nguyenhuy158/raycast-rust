@@ -153,6 +153,7 @@ private enum SearchResult {
 private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
     private let builtInLinks = searchLinks().map { Quicklink(name: $0.name, target: $0.template, application: nil) }
     private var favorites = Favorites()
+    private var quicklinkPins = Favorites(key: Quicklink.pinsKey)
     private var suggestions = RootSuggestions()
     private var aliases = CommandAliases()
     private var quicklinkCache = QuicklinkCache()
@@ -651,7 +652,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if noteSearchID != nil {
             matches = noteDocuments.filter { $0.matches(query) }.map(SearchResult.noteDocument)
         } else if browsingQuicklinks {
-            do { matches = try Quicklink.matching(query, in: builtInLinks + savedLinks).map(SearchResult.quicklink) }
+            do {
+                let found = try Quicklink.matching(query, in: builtInLinks + savedLinks).map(SearchResult.quicklink)
+                let grouped = quicklinkPins.grouped(found, identity: favoriteID)
+                matches = grouped.favorites + grouped.other
+            }
             catch { matches = []; quicklinkError = "Could not read saved Quicklinks" }
         } else if browsingSnippets {
             matches = snippetLibrary.items.filter { $0.matches(query) }.map(SearchResult.snippet)
@@ -1146,10 +1151,13 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         openSelection()
     }
 
-    @objc private func toggleFavorite() {
+    @objc private func toggleFavorite() { toggleSelectedPin(inLibrary: false) }
+    @objc private func toggleQuicklinkPin() { toggleSelectedPin(inLibrary: true) }
+
+    private func toggleSelectedPin(inLibrary: Bool) {
         guard let id = selectedResult.flatMap(favoriteID) else { return }
         do {
-            try favorites.toggle(id)
+            if inLibrary { try quicklinkPins.toggle(id) } else { try favorites.toggle(id) }
             refresh()
             if let index = matches.firstIndex(where: { favoriteID($0) == id }) { select(index) }
         } catch { footer.stringValue = error.localizedDescription }
@@ -1264,6 +1272,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             if case let .quicklink(link) = selectedResult {
                 items = [("Open Quicklink", #selector(openSelection)), (Quicklink.copyNameTitle, #selector(copyQuicklink(_:))),
                          (Quicklink.copyLinkTitle, #selector(copyQuicklink(_:)))]
+                if let id = favoriteID(.quicklink(link)) {
+                    items.append((quicklinkPins.ids.contains(id) ? Quicklink.unpinTitle : Quicklink.pinTitle, #selector(toggleQuicklinkPin)))
+                }
                 if link.savedIndex != nil {
                     items.append((QuicklinkChange.editTitle, #selector(editQuicklink)))
                     items.append((QuicklinkChange.duplicateTitle, #selector(duplicateQuicklink)))
