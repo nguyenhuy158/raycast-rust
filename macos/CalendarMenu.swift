@@ -4,6 +4,16 @@ import EventKit
 final class CalendarMenu: NSObject, NSMenuDelegate {
     static let showTitle = "Show Agenda in Menu Bar"
     static let hideTitle = "Hide Agenda from Menu Bar"
+    static let dismissTitle = "Dismiss Event"
+    private static let dismissedKey = "calendarMenuDismissedOccurrences"
+    private struct Occurrence: Codable {
+        let id: String
+        let start: Date
+        let end: Date
+
+        func matches(_ event: ScheduleEvent) -> Bool { id == event.id && start == event.start }
+    }
+    private var dismissed: [Occurrence]
     private static let preference = "calendarMenuEnabled"
     private static let meetingFilter = "calendarMenuOnlyMeetings"
     private static let tick: TimeInterval = 60
@@ -26,6 +36,7 @@ final class CalendarMenu: NSObject, NSMenuDelegate {
          open: @escaping (URL) -> Bool = NSWorkspace.shared.open, showAgenda: @escaping () -> Void) {
         self.schedule = schedule
         self.defaults = defaults
+        self.dismissed = defaults.data(forKey: Self.dismissedKey).flatMap { try? JSONDecoder().decode([Occurrence].self, from: $0) } ?? []
         self.clock = clock
         self.open = open
         self.showAgenda = showAgenda
@@ -110,7 +121,27 @@ final class CalendarMenu: NSObject, NSMenuDelegate {
     private func upcoming() -> [ScheduleEvent] {
         guard enabled, schedule.access == .available else { return [] }
         let date = clock()
-        return schedule.events.filter { $0.end > date && (!onlyMeetings || ScheduleEvent.conference($0.meeting) != nil) }
+        if dismissed.contains(where: { $0.end <= date }) {
+            dismissed.removeAll { $0.end <= date }
+            saveDismissed()
+        }
+        return schedule.events.filter { event in
+            event.end > date && (!onlyMeetings || ScheduleEvent.conference(event.meeting) != nil) &&
+                !dismissed.contains { $0.matches(event) }
+        }
+    }
+
+    private func saveDismissed() {
+        if dismissed.isEmpty { defaults.removeObject(forKey: Self.dismissedKey) }
+        else if let data = try? JSONEncoder().encode(dismissed) { defaults.set(data, forKey: Self.dismissedKey) }
+    }
+
+    @objc private func dismissEvent(_ sender: NSMenuItem) {
+        guard let requested = sender.representedObject as? Occurrence, let event = upcoming().first,
+              requested.matches(event) else { return }
+        dismissed.append(Occurrence(id: event.id, start: event.start, end: event.end))
+        saveDismissed()
+        if showing { update() }
     }
 
     private func add(_ title: String, action: Selector?, to menu: NSMenu) -> NSMenuItem {
@@ -134,6 +165,10 @@ final class CalendarMenu: NSObject, NSMenuDelegate {
             item.image = NSImage(systemSymbolName: joinable ? "video" : "calendar", accessibilityDescription: nil)
         }
         menu.addItem(.separator())
+        if let first = events.first {
+            let dismiss = add(Self.dismissTitle, action: #selector(dismissEvent(_:)), to: menu)
+            dismiss.representedObject = Occurrence(id: first.id, start: first.start, end: first.end)
+        }
         _ = add(Schedule.title, action: #selector(openAgenda), to: menu)
         let filter = add("Only Meetings with Links", action: #selector(toggleFilter), to: menu)
         filter.state = onlyMeetings ? .on : .off
