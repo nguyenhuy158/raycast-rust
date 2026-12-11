@@ -150,3 +150,45 @@ let (reopenedPanel, reopenedEditor) = editor(for: reopenedPaste)
 precondition(reopenedEditor.textStorage?.attribute(.attachment, at: 0, effectiveRange: nil) is NSTextAttachment)
 reopenedPanel.performClose(nil)
 print("The native editor pastes a PNG from a private pasteboard and restores the attachment after closing.")
+
+let emphasisFile = fixture.appendingPathComponent("emphasis-note/emphasis.md")
+let emphasisNote = FloatingNote(url: emphasisFile)
+let (emphasisPanel, emphasisEditor) = editor(for: emphasisNote)
+let emphasisText = "Status 🚀 ready for review"
+emphasisEditor.insertText(emphasisText, replacementRange: emphasisEditor.selectedRange())
+func toggleEmphasis(_ key: String, in panel: NSPanel, editor: NSTextView) {
+    panel.makeFirstResponder(editor)
+    let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)!
+    precondition(panel.performKeyEquivalent(with: event))
+}
+func emphasize(_ word: String, with key: String) {
+    emphasisEditor.setSelectedRange((emphasisEditor.string as NSString).range(of: word))
+    toggleEmphasis(key, in: emphasisPanel, editor: emphasisEditor)
+}
+emphasize("ready", with: "b")
+emphasize("ready", with: "i")
+precondition(emphasisEditor.string.contains("**_ready_**"))
+emphasize("ready", with: "i")
+emphasize("review", with: "i")
+emphasisPanel.performClose(nil)
+let expectedMarkdown = "Status 🚀 **ready** for _review_"
+let emphasisBytes = try String(contentsOf: emphasisFile, encoding: .utf8)
+precondition(emphasisBytes == expectedMarkdown)
+let restoredFormatting = FloatingNote(url: emphasisFile)
+let (formatPanel, formatEditor) = editor(for: restoredFormatting)
+for (word, trait, key) in [("ready", NSFontTraitMask.boldFontMask, "b"), ("review", NSFontTraitMask.italicFontMask, "i")] {
+    let range = (formatEditor.string as NSString).range(of: word)
+    let font = formatEditor.textStorage!.attribute(.font, at: range.location, effectiveRange: nil) as! NSFont
+    precondition(NSFontManager.shared.traits(of: font).contains(trait))
+    formatEditor.setSelectedRange(range)
+    toggleEmphasis(key, in: formatPanel, editor: formatEditor)
+}
+precondition(formatEditor.string == emphasisText)
+formatEditor.setSelectedRange(NSRange(location: formatEditor.string.utf16.count, length: 0))
+toggleEmphasis("b", in: formatPanel, editor: formatEditor)
+formatEditor.insertText("now", replacementRange: formatEditor.selectedRange())
+toggleEmphasis("b", in: formatPanel, editor: formatEditor)
+formatEditor.insertText("!", replacementRange: formatEditor.selectedRange())
+precondition(formatEditor.string == emphasisText + "**now**!")
+formatPanel.performClose(nil)
+print("Bold and italic shortcuts round-trip Unicode Markdown and remove existing formatting.")
