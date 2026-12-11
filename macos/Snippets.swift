@@ -34,6 +34,9 @@ struct Snippet: Codable, Equatable {
         }
     }
     private static let modifierNames = ClipboardModifier.allCases.map(\.rawValue).joined(separator: "|")
+    typealias ClipboardHistorySnapshot = () -> (Int) -> String?
+    private static let historyOffset = #"[0-9]+"#
+    private static let historyPrefix = "offset="
     private static let offsetPart = #"[+-][0-9]+[mhdMy]"#
     private static let offsetValue = #"(?:\#(offsetPart)|"\#(offsetPart)(?: +\#(offsetPart))*")"#
     private static let localeAttribute = #"locale="(?<locale>[a-zA-Z0-9-]+)""#
@@ -41,7 +44,7 @@ struct Snippet: Codable, Equatable {
     private static let languageTag = try! NSRegularExpression(pattern: #"^[a-z]{2,3}(?:-[a-z]{4})?(?:-[a-z]{2}|-[0-9]{3})?$"#)
     private static let unicodeOptions = try! NSRegularExpression(pattern: #"^(?:[a-z0-9]{3,8}(?:-|$))*(?:[a-z0-9][a-z](?:-[a-z0-9]{3,8})*(?:-|$))*$"#)
     private static let systemLocales = Set(Locale.availableIdentifiers.map { $0.replacingOccurrences(of: "_", with: "-").lowercased() })
-    private static let attribute = #"format="(?<format>[^"\r\n]+)"|offset=(?<offset>\#(offsetValue))|\#(localeAttribute)"#
+    private static let attribute = #"format="(?<format>[^"\r\n]+)"|offset=(?<offset>\#(offsetValue)|\#(historyOffset))|\#(localeAttribute)"#
     private static let tokenPattern = try! NSRegularExpression(pattern: #"\{(?<token>date|time|datetime|day|uuid|clipboard)(?<options>(?: +(?:\#(attribute)))*)(?<modifiers>(?: *\| *(?:\#(modifierNames)))*)\}"#)
     private static let attributePattern = try! NSRegularExpression(pattern: attribute)
     private static let fixedLocale = Locale(identifier: "en_US_POSIX")
@@ -56,8 +59,9 @@ struct Snippet: Codable, Equatable {
         TransferSnippet(name: name, text: body, keyword: keyword.isEmpty ? nil : keyword)
     }
 
-    func render(at date: Date = Date(), timeZone: TimeZone = .current, clipboard: () -> String? = { NSPasteboard.general.string(forType: .string) }) -> String {
+    func render(at date: Date = Date(), timeZone: TimeZone = .current, history: ClipboardHistorySnapshot = { { _ in nil } }, clipboard: () -> String? = { NSPasteboard.general.string(forType: .string) }) -> String {
         lazy var snapshot = clipboard() ?? ""
+        lazy var lookup = history()
         let source = body as NSString
         let result = NSMutableString(string: body)
         for match in Self.tokenPattern.matches(in: body, range: NSRange(location: 0, length: source.length)).reversed() {
@@ -65,7 +69,7 @@ struct Snippet: Codable, Equatable {
             let attributes = source.substring(with: match.range(withName: Field.options.rawValue))
             let modifiers = source.substring(with: match.range(withName: Field.modifiers.rawValue))
             guard modifiers.isEmpty || token == .clipboard,
-                  var value = Self.value(token, attributes: attributes, date: date, zone: timeZone, clipboard: snapshot) else { continue }
+                  var value = Self.value(token, attributes: attributes, date: date, zone: timeZone, clipboard: snapshot, history: lookup) else { continue }
             if !value.isEmpty {
                 for name in modifiers.split(separator: ClipboardModifier.separator) {
                     guard let modifier = ClipboardModifier(rawValue: name.trimmingCharacters(in: .whitespaces)),
@@ -78,8 +82,8 @@ struct Snippet: Codable, Equatable {
         return result as String
     }
 
-    func copy(to board: NSPasteboard) -> Bool {
-        let rendered = render { board.string(forType: .string) }
+    func copy(to board: NSPasteboard, history: ClipboardHistorySnapshot = { { _ in nil } }) -> Bool {
+        let rendered = render(history: history) { board.string(forType: .string) }
         board.clearContents()
         return board.setString(rendered, forType: .string)
     }
@@ -101,8 +105,15 @@ struct Snippet: Codable, Equatable {
         return Locale(identifier: identifier)
     }
 
-    private static func value(_ token: Token, attributes: String, date: Date, zone: TimeZone, clipboard: @autoclosure () -> String) -> String? {
-        if token == .clipboard { return attributes.isEmpty ? clipboard() : nil }
+    private static func value(_ token: Token, attributes: String, date: Date, zone: TimeZone, clipboard: @autoclosure () -> String, history: @autoclosure () -> (Int) -> String?) -> String? {
+        if token == .clipboard {
+            if attributes.isEmpty { return clipboard() }
+            let option = attributes.trimmingCharacters(in: .whitespaces)
+            guard option.hasPrefix(historyPrefix) else { return nil }
+            let digits = option.dropFirst(historyPrefix.count)
+            guard digits.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+            return Int(digits).flatMap { history()($0) } ?? ""
+        }
         if token == .uuid { return attributes.isEmpty ? UUID().uuidString : nil }
         var calendar = Calendar.current
         calendar.timeZone = zone
@@ -227,12 +238,16 @@ final class SnippetLibrary {
 final class SnippetExpansion {
     static let accessibilitySettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
     private let library: SnippetLibrary
+    private let history: Snippet.ClipboardHistorySnapshot
     private var monitor: Any?
     private let selectedRange = kAXSelectedTextRangeAttribute as CFString
     private let selectedText = kAXSelectedTextAttribute as CFString
     private let ignoredFlags: NSEvent.ModifierFlags = [.control, .command, .option, .function]
 
-    init(_ library: SnippetLibrary) { self.library = library }
+    init(_ library: SnippetLibrary, history: @escaping Snippet.ClipboardHistorySnapshot) {
+        self.library = library
+        self.history = history
+    }
     var active: Bool { monitor != nil }
 
     func start() -> Bool {
@@ -288,7 +303,7 @@ final class SnippetExpansion {
         let range = CFRange(location: caret.location - length, length: length)
         guard let suffix = text(in: range, of: element), let matched = matchSnippetKeyword(suffix: suffix, keywords: candidates.map(\.keyword)),
               let snippet = candidates.first(where: { $0.keyword == matched }) else { return }
-        let rendered = snippet.render()
+        let rendered = snippet.render(history: history)
         guard NSWorkspace.shared.frontmostApplication == app, let current = attribute(focus, of: application),
               CFEqual(current, element), let latest = selection(of: element),
               caret.location == latest.location, latest.length == 0 else { return }

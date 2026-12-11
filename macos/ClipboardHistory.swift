@@ -245,7 +245,7 @@ struct ClipboardEntry: Codable, Equatable {
         }
     }
 
-    func snippetText() -> String? {
+    func snippetText(allowBlank: Bool = false) -> String? {
         guard supportsSnippet else { return nil }
         var parts = [String]()
         for item in items {
@@ -253,7 +253,7 @@ struct ClipboardEntry: Codable, Equatable {
             parts.append(text)
         }
         let text = parts.joined(separator: Self.snippetSeparator)
-        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+        return !allowBlank && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
     }
 
     var pasteFormats: [ClipboardFormat] {
@@ -306,6 +306,7 @@ final class ClipboardHistory {
     private var indexedText = [UUID: String]()
     private var pendingImages = [ClipboardEntry]()
     private var indexingID: UUID?
+    private var chronologicalOrder = [Int]()
     private var displayOrder = [Int]()
     private(set) var entries: [ClipboardEntry] {
         didSet {
@@ -338,13 +339,21 @@ final class ClipboardHistory {
     }
 
     private func updateDisplayOrder() {
-        displayOrder = entries.enumerated().map { (index: $0.offset, pinned: $0.element.pinned, date: $0.element.recordedDate) }
-            .sorted { left, right in
-                if left.pinned != right.pinned { return left.pinned }
-                let lhs = left.date ?? .distantPast
-                let rhs = right.date ?? .distantPast
-                return lhs == rhs ? left.index < right.index : lhs > rhs
-            }.map(\.index)
+        let dated: [(index: Int, date: Date)] = entries.enumerated().map { ($0.offset, $0.element.recordedDate ?? .distantPast) }
+        chronologicalOrder = dated.sorted { left, right in
+            if left.date == right.date { return left.index < right.index }
+            return left.date > right.date
+        }.map(\.index)
+        displayOrder = chronologicalOrder.filter { entries[$0].pinned } + chronologicalOrder.filter { !entries[$0].pinned }
+    }
+
+    func snippetHistory() -> (Int) -> String? {
+        guard recordingEnabled, active else { return { _ in nil } }
+        capture()
+        return { [entries, chronologicalOrder] offset in
+            guard chronologicalOrder.indices.contains(offset) else { return nil }
+            return entries[chronologicalOrder[offset]].snippetText(allowBlank: true)
+        }
     }
 
     func results(matching query: String, kind: ClipboardKind?) -> [ClipboardEntry] {
