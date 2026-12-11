@@ -254,6 +254,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private let emojiGrid = EmojiGrid()
     private var browsingEmoji = false
     private var browsingHistory = false
+    private let quicklinkTags = NSPopUpButton()
+    private var quicklinkSearchWidth: NSLayoutConstraint?
     private let clipboardTypes = NSPopUpButton()
     private let clipboardDetail = ClipboardDetail()
     private let clipboardDivider = NSBox()
@@ -397,6 +399,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         openButton.action = #selector(openSelection)
         actions.action = #selector(showActions)
+        quicklinkTags.addItem(withTitle: Quicklink.allTags)
+        quicklinkTags.setAccessibilityLabel(Quicklink.tagFilterLabel)
+        quicklinkTags.target = self
+        quicklinkTags.action = #selector(filterQuicklinks)
         clipboardTypes.addItems(withTitles: ["All Types"] + ClipboardKind.allCases.map(\.rawValue))
         clipboardTypes.setAccessibilityLabel("Filter clipboard by type")
         clipboardTypes.target = self
@@ -420,7 +426,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         controls.spacing = Layout.inset / 4
         footer.font = .preferredFont(forTextStyle: .caption1)
         footer.textColor = .secondaryLabelColor
-        for view in [field, emojiGrid.groups, scroll, emojiGrid, footer, topRule, bottomRule, section, controls, clipboardDetail, clipboardDivider, clipboardTypes] {
+        for view in [field, emojiGrid.groups, scroll, emojiGrid, footer, topRule, bottomRule, section, controls, clipboardDetail, clipboardDivider, clipboardTypes, quicklinkTags] {
             content.addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
         }
@@ -432,11 +438,15 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         listTrailing.priority = .defaultHigh
         listTrailing.isActive = true
         clipboardListWidth = scroll.widthAnchor.constraint(equalTo: content.widthAnchor, multiplier: Layout.clipboardListFraction)
+        quicklinkSearchWidth = field.trailingAnchor.constraint(equalTo: quicklinkTags.leadingAnchor, constant: -Layout.inset)
         clipboardSearchWidth = field.trailingAnchor.constraint(equalTo: clipboardTypes.leadingAnchor, constant: -Layout.inset)
         let listTop = scroll.topAnchor.constraint(equalTo: section.bottomAnchor)
         resultsTop = listTop
         scrollingResultsTop = scroll.topAnchor.constraint(equalTo: topRule.bottomAnchor)
         NSLayoutConstraint.activate([
+            quicklinkTags.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Layout.inset),
+            quicklinkTags.centerYAnchor.constraint(equalTo: field.centerYAnchor),
+            quicklinkTags.widthAnchor.constraint(lessThanOrEqualToConstant: Layout.size.width / 3),
             clipboardTypes.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Layout.inset),
             clipboardTypes.centerYAnchor.constraint(equalTo: field.centerYAnchor),
             clipboardDetail.topAnchor.constraint(equalTo: topRule.bottomAnchor),
@@ -679,6 +689,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         table.enclosingScrollView?.isHidden = browsingEmoji
         clipboardDivider.isHidden = !browsingHistory
         clipboardListWidth?.isActive = browsingHistory
+        quicklinkTags.isHidden = !browsingQuicklinks
+        quicklinkSearchWidth?.isActive = browsingQuicklinks
         clipboardSearchWidth?.isActive = browsingHistory
         if !browsingHistory { clipboardDetail.show(nil) }
         emojiSearchWidth?.isActive = browsingEmoji
@@ -763,7 +775,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             matches = noteDocuments.filter { $0.matches(query) }.map(SearchResult.noteDocument)
         } else if browsingQuicklinks {
             do {
-                let found = try Quicklink.matching(query, in: builtInLinks + savedLinks).map(SearchResult.quicklink)
+                let links = try builtInLinks + savedLinks
+                updateQuicklinkTags(quicklinkCache.tags)
+                let tag = quicklinkTags.selectedItem?.representedObject as? String
+                let found = Quicklink.matching(query, in: links, tag: tag).map(SearchResult.quicklink)
                 let grouped = quicklinkPins.grouped(found, identity: favoriteID)
                 matches = grouped.favorites + grouped.other
             }
@@ -1124,6 +1139,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         if browsingSchedule, [kVK_Return, kVK_ANSI_KeypadEnter].contains(key), NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
             joinSelectedEvent()
+            return true
+        }
+        if browsingQuicklinks, key == kVK_ANSI_P, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
+            quicklinkTags.performClick(nil)
             return true
         }
         if browsingHistory, key == kVK_ANSI_P, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
@@ -2171,6 +2190,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             return
         }
         if case .searchQuicklinks = selectedResult {
+            quicklinkTags.selectItem(at: 0)
             browsingQuicklinks = true
             field.stringValue = ""
             field.placeholderString = "Search Quicklinks by name…"
@@ -2676,6 +2696,22 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         footer.stringValue = NSPasteboard.general.setString(value, forType: .string) ? "Copied" : "Copy failed"
     }
 
+    @objc private func filterQuicklinks() { refresh() }
+
+    private func updateQuicklinkTags(_ tags: [String]) {
+        let current = quicklinkTags.itemArray.compactMap { $0.representedObject as? String }
+        guard current != tags else { return }
+        let selected = quicklinkTags.selectedItem?.representedObject as? String
+        quicklinkTags.removeAllItems()
+        quicklinkTags.addItem(withTitle: Quicklink.allTags)
+        for tag in tags {
+            let item = NSMenuItem(title: tag, action: nil, keyEquivalent: "")
+            item.representedObject = tag
+            quicklinkTags.menu?.addItem(item)
+            if selected?.caseInsensitiveCompare(tag) == .orderedSame { quicklinkTags.select(item) }
+        }
+    }
+
     @objc private func createQuicklink() { changeQuicklink(.create) }
 
     @objc private func editQuicklink() {
@@ -2690,14 +2726,19 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         let name = Quicklink.input("Name")
         let target = Quicklink.input("Website URL, search template with {query}, or absolute folder path")
         let opener = Quicklink.input("Optional application name, e.g. Visual Studio Code")
+        let tags = NSTokenField()
+        tags.placeholderString = Quicklink.tagHint
+        tags.setAccessibilityLabel(Quicklink.tagHint)
+        tags.objectValue = change.source?.tags ?? []
         name.stringValue = change.suggestedName
         target.stringValue = change.source?.target ?? ""
         opener.stringValue = change.source?.openerText ?? ""
-        guard Quicklink.prompt(change.title, fields: [name, target, opener], action: "Save") else { return }
+        guard Quicklink.prompt(change.title, fields: [name, target, opener, tags], action: "Save") else { return }
         do {
             var links = try savedLinks
-            try change.apply(name: name.stringValue, target: target.stringValue, opener: opener.stringValue, to: &links)
+            try change.apply(name: name.stringValue, target: target.stringValue, opener: opener.stringValue, tags: tags.objectValue as? [String] ?? [], to: &links)
             UserDefaults.standard.set(try PropertyListEncoder().encode(links), forKey: Quicklink.defaultsKey)
+            quicklinkTags.selectItem(at: 0)
             field.stringValue = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             refresh()
         } catch { footer.stringValue = error.localizedDescription }
