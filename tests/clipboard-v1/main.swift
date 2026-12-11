@@ -83,3 +83,38 @@ precondition(!V1ClipboardPosition.verify(expected: anchorLabels, mustSelect: tru
                                         reveal: {}, wait: { false }))
 precondition(!V1ClipboardPosition.verify(expected: anchorLabels, mustSelect: false, valid: { false }, read: { (anchorLabels, true) },
                                         reveal: { preconditionFailure() }, wait: { preconditionFailure() }))
+
+typealias Scan = RaycastV1Clipboard
+func interrupted(_ result: Result<V1ClipboardPreview, Error>, _ states: [Scan.Failure?], restore: Bool, expectedRestore: Bool, expectedClose: Bool) -> Scan.Interruption {
+    var sequence = states
+    var attempted = false
+    var closed = false
+    do {
+        _ = try Scan.finishScan(result, state: { sequence.removeFirst() }, restore: { attempted = true; return restore }, close: { closed = true })
+        preconditionFailure("Interrupted scan returned a preview")
+    } catch let failure as Scan.Interruption {
+        precondition(attempted == expectedRestore && closed == expectedClose)
+        return failure
+    } catch { preconditionFailure("Unexpected scan error") }
+}
+let archiveBeforeFailure = try Data(contentsOf: archive)
+let boardBeforeFailure = board.changeCount
+let lost = interrupted(.failure(Scan.Failure.lostFocus), [.lostFocus, .lostFocus], restore: false, expectedRestore: false, expectedClose: false)
+precondition(lost.cause == .lostFocus && lost.lostFocus && !lost.restored)
+let regained = interrupted(.failure(Scan.Failure.lostFocus), [nil, nil], restore: true, expectedRestore: false, expectedClose: false)
+precondition(regained.cause == .lostFocus && regained.lostFocus)
+let closed = interrupted(.failure(Scan.Failure.windowClosed), [.windowClosed, .windowClosed], restore: false, expectedRestore: false, expectedClose: false)
+precondition(closed.cause == .windowClosed)
+let masked = interrupted(.failure(Scan.Failure.clipboardChanged), [nil, .lostFocus], restore: false, expectedRestore: true, expectedClose: false)
+precondition(masked.cause == .clipboardChanged && masked.lostFocus && !masked.restored)
+precondition(masked.localizedDescription.contains("clipboard changed") && masked.localizedDescription.contains("lost focus"))
+let lastMoment = interrupted(.success(preview), [nil, .clipboardChanged], restore: true, expectedRestore: true, expectedClose: true)
+precondition(lastMoment.cause == .clipboardChanged && lastMoment.restored)
+let unstable = interrupted(.success(preview), [nil, nil], restore: false, expectedRestore: true, expectedClose: false)
+precondition(unstable.cause == .restore && !unstable.lostFocus)
+var verifiedCleanup = false
+let recovered = try Scan.finishScan(.success(preview), state: { nil }, restore: { true }, close: { verifiedCleanup = true })
+precondition(verifiedCleanup && recovered.uniqueCount == preview.uniqueCount)
+let finalArchive = try Data(contentsOf: archive)
+precondition(finalArchive == archiveBeforeFailure && board.changeCount == boardBeforeFailure)
+print("Scan interruptions preserve their cause, refuse unverified previews and preserve archive and clipboard")
