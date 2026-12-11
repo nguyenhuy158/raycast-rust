@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 
 private enum Layout {
     static let size = NSSize(width: 750, height: 474)
+    static let pinnedHeading = "Pinned"
+    static let recentHeading = "Most recent"
     static let clipboardListFraction: CGFloat = 0.38
     static let inset: CGFloat = 16
     static let row: CGFloat = 40
@@ -573,7 +575,12 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             matches = emojiGrid.load(query).map(SearchResult.emoji)
         } else if browsingHistory {
             let kind = clipboardTypes.titleOfSelectedItem.flatMap(ClipboardKind.init(rawValue:))
-            matches = history.results(matching: query, kind: kind).map(SearchResult.clip)
+            let entries = history.results(matching: query, kind: kind)
+            rootSection = entries.first.map { $0.pinned ? Layout.pinnedHeading : Layout.recentHeading } ?? Self.clipboardTitle
+            matches = entries.map(SearchResult.clip)
+            if entries.first?.pinned == true, let firstRecent = entries.firstIndex(where: { !$0.pinned }) {
+                matches.insert(.queryHeading(Layout.recentHeading), at: firstRecent)
+            }
         } else {
             matches = catalog.search(query: query).map(SearchResult.application)
             let links = builtInLinks + ((try? savedLinks) ?? [])
@@ -699,7 +706,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             table.reloadData()
             if let first = matches.indices.first(where: { self.tableView(table, shouldSelectRow: $0) }) { select(first) }
         }
-        section.stringValue = browsingHistory ? Self.clipboardTitle : rootSection
+        section.stringValue = rootSection
         footer.stringValue = browsingHistory ? (history.active ? "Recording · esc to return" : "Recording paused") : shortcutHint ?? ""
         if matches.isEmpty && !browsingHistory { footer.stringValue = "No matching applications or commands" }
         if case .calculation = matches.first { section.stringValue = CalculatorAnswer.title }
@@ -2313,7 +2320,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             icon = NSImage(systemSymbolName: "clipboard", accessibilityDescription: nil)
         case let .clip(entry):
             title = entry.displayName
-            type = entry.pinned ? "Pinned" : ""
+            type = ""
             if let image = entry.items.first?[NSPasteboard.PasteboardType.png.rawValue] ?? entry.items.first?[NSPasteboard.PasteboardType.tiff.rawValue] {
                 icon = NSImage(data: image)
             } else if entry.kind == .color, let color = NSColor(hexEncoded: entry.label) {
