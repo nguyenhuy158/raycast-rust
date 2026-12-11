@@ -69,7 +69,7 @@ private enum SearchResult {
     case queryHeading(String)
     case queryAction(QueryAction)
     case application(UInt64)
-    case createSnippet, importSnippets, searchSnippets(String)
+    case createSnippet, importSnippets, exportSnippets, searchSnippets(String)
     case snippet(Snippet)
     case sequence(SequenceCommand)
     case clipboardCommand
@@ -522,7 +522,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             else if QueryAction.files.rawValue.localizedCaseInsensitiveContains(query) { matches.insert(.fileCommand, at: 0) }
             if query.isEmpty { matches.append(.emojiCommand) }
             else if Self.emojiTitle.localizedCaseInsensitiveContains(query) || "Search Emoji & Symbols".localizedCaseInsensitiveContains(query) { matches.insert(.emojiCommand, at: 0) }
-            for (title, result) in [(Snippet.createTitle, SearchResult.createSnippet), (Snippet.searchTitle, .searchSnippets("")), (Snippet.importTitle, .importSnippets)] {
+            for (title, result) in [(Snippet.createTitle, SearchResult.createSnippet), (Snippet.searchTitle, .searchSnippets("")), (Snippet.importTitle, .importSnippets), (Snippet.exportTitle, .exportSnippets)] {
                 if query.isEmpty { matches.append(result) }
                 else if title.localizedCaseInsensitiveContains(query) { matches.insert(result, at: 0) }
             }
@@ -662,7 +662,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .queryHeading: openButton.title = ""
         case .queryAction(let action): openButton.title = action.rawValue + "  ↵"
         case .snippet: openButton.title = canInsert ? "Paste Snippet  ↵" : "Copy Snippet  ↵"
-        case .importSnippets, .createSnippet, .searchSnippets: openButton.title = "Open Command  ↵"
+        case .exportSnippets, .importSnippets, .createSnippet, .searchSnippets: openButton.title = "Open Command  ↵"
         case let .emoji(item):
             openButton.title = canInsert ? "Insert Emoji  ↵" : "Copy Emoji  ↵"
             footer.stringValue = (emojiGrid.pinned(item) ? "Pinned · " : "") + item.name
@@ -833,6 +833,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case let .quicklinkTransfer(command): return .quicklinkTransfer(command.rawValue)
         case .searchQuicklinks: return .searchQuicklinks
         case .createQuicklink: return .createQuicklink
+        case .exportSnippets: return .exportSnippets
         case .importSnippets: return .importSnippets
         case .createSnippet: return .createSnippet
         case .searchSnippets(""): return .searchSnippets
@@ -869,6 +870,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .searchQuicklinks: return .searchQuicklinks
         case .createQuicklink: return .createQuicklink
         case .createSnippet: return .createSnippet
+        case .exportSnippets: return .exportSnippets
         case .importSnippets: return .importSnippets
         case .searchSnippets: return .searchSnippets("")
         case .focus: return .focusCommand
@@ -992,6 +994,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
             if browsingSnippets {
                 items.append((Snippet.importTitle, #selector(importSnippets)))
+                items.append((Snippet.exportTitle, #selector(exportSnippets)))
                 items.append((Snippet.createTitle, #selector(createSnippet)))
                 items.append((snippetExpansion.active ? "Disable Keyword Expansion" : "Enable Keyword Expansion", #selector(toggleSnippetExpansion)))
             }
@@ -1532,6 +1535,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             showSnippets(query)
             return
         }
+        if case .exportSnippets = selectedResult { exportSnippets(); return }
         if case .importSnippets = selectedResult { importSnippets(); return }
         if case .createSnippet = selectedResult { createSnippet(); return }
         if case .snippet = selectedResult {
@@ -1678,6 +1682,28 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         panel.makeFirstResponder(field)
     }
 
+    @objc private func exportSnippets() {
+        let snapshot: [Snippet]
+        do { snapshot = try snippetLibrary.exportSnapshot() }
+        catch { footer.stringValue = error.localizedDescription; return }
+        let picker = NSSavePanel()
+        picker.title = Snippet.exportTitle
+        picker.allowedContentTypes = [.json]
+        picker.nameFieldStringValue = Snippet.exportFileName
+        picker.beginSheetModal(for: panel) { [weak self] response in
+            guard response == .OK, let url = picker.url else { return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Result { try SnippetLibrary.export(snapshot, to: url) }
+                DispatchQueue.main.async {
+                    switch result {
+                    case .success: self?.footer.stringValue = "Exported \(snapshot.count) snippets"
+                    case .failure(let error): self?.footer.stringValue = error.localizedDescription
+                    }
+                }
+            }
+        }
+    }
+
     @objc private func importSnippets() {
         let picker = NSOpenPanel()
         picker.title = Snippet.importTitle
@@ -1690,7 +1716,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private func previewSnippets(_ file: URL) {
         let snapshot = snippetLibrary.items
-        let existing = snapshot.map { TransferSnippet(name: $0.name, text: $0.body, keyword: $0.keyword.isEmpty ? nil : $0.keyword) }
+        let existing = snapshot.map(\.transfer)
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { try previewSnippetFile(path: file.path, existing: existing) }
             DispatchQueue.main.async {
@@ -2118,8 +2144,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             title = item.glyph + "  " + item.name
             type = "Emoji"
             icon = nil
-        case .importSnippets:
-            title = Snippet.importTitle
+        case .exportSnippets, .importSnippets:
+            if case .exportSnippets = matches[row] { title = Snippet.exportTitle } else { title = Snippet.importTitle }
             icon = NSImage(systemSymbolName: "list.bullet.rectangle.fill", accessibilityDescription: nil)?
                 .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.white, .systemRed]))
             type = "Command"
@@ -2211,7 +2237,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         let source: String?
         switch matches[row] {
         case let .queryAction(action): source = action.source
-        case .importSnippets: source = "Snippets"
+        case .exportSnippets, .importSnippets: source = "Snippets"
         case .searchQuicklinks, .quicklinkTransfer: source = QuicklinkTransfer.category
         case .systemCommand: source = SystemCommand.category
         default: source = nil

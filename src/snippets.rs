@@ -1,14 +1,15 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fs::File, io::Read};
 
 const MAX_IMPORT_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_TEXT_CHARS: usize = 65_536;
 const MAX_KEYWORD_UNITS: usize = 64;
 
-#[derive(uniffi::Record, Deserialize, Hash, Eq, PartialEq, Clone)]
+#[derive(uniffi::Record, Deserialize, Serialize, Hash, Eq, PartialEq, Clone)]
 pub struct TransferSnippet {
     pub name: String,
     pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub keyword: Option<String>,
 }
 
@@ -29,6 +30,11 @@ pub enum SnippetImportError {
     Size,
     #[error("A snippet name, body or keyword is invalid.")]
     Invalid,
+}
+
+#[uniffi::export]
+pub fn encode_snippet_export(rows: Vec<TransferSnippet>) -> Result<Vec<u8>, SnippetImportError> {
+    serde_json::to_vec_pretty(&rows).map_err(|_| SnippetImportError::Format)
 }
 
 #[uniffi::export]
