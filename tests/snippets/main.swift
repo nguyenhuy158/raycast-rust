@@ -205,3 +205,20 @@ for invalid in [#"{snippet name="Missing"}"#, #"{snippet name="Self"}"#, #"{snip
     precondition(stored.render(references: [stored, signature] + duplicates) == invalid)
 }
 print("One-level Snippet references, modifiers, shared clipboard snapshot and unresolved placeholders passed")
+
+let pinSuite = UUID().uuidString
+let pinDefaults = UserDefaults(suiteName: pinSuite)!
+defer { pinDefaults.removePersistentDomain(forName: pinSuite) }
+let pins = SnippetLibrary(pinDefaults)
+let alpha = Snippet(id: UUID(), name: "Alpha", keyword: "", body: "shared")
+let zulu = Snippet(id: UUID(), name: "Zulu", keyword: "", body: "shared")
+try pins.save(alpha)
+try pins.save(zulu)
+try pins.togglePin(zulu.id)
+precondition(pins.matching("shared").map(\.id) == [zulu.id, alpha.id])
+precondition(pins.matching("Alpha") == [alpha])
+try pins.save(Snippet(id: zulu.id, name: "Zulu updated", keyword: "", body: "shared updated"))
+let relaunchedPins = SnippetLibrary(pinDefaults)
+precondition(relaunchedPins.matching("").first?.isPinned == true)
+try relaunchedPins.togglePin(zulu.id)
+precondition(relaunchedPins.matching("").map(\.id) == [alpha.id, zulu.id])

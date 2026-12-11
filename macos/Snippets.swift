@@ -2,6 +2,9 @@ import AppKit
 import Carbon
 
 struct Snippet: Codable, Equatable {
+    static let pinTitle = "Pin Snippet"
+    static let unpinTitle = "Unpin Snippet"
+    static let pinSymbol = "pin.fill"
     static let createTitle = "Create Snippet"
     static let exportTitle = "Export Snippets"
     static let exportFileName = "Snippets.json"
@@ -33,6 +36,9 @@ struct Snippet: Codable, Equatable {
     let name: String
     let keyword: String
     let body: String
+    private(set) var pinned: Bool?
+    var isPinned: Bool { pinned == true }
+    mutating func setPinned(_ value: Bool) { pinned = value ? true : nil }
 
     var transfer: TransferSnippet {
         TransferSnippet(name: name, text: body, keyword: keyword.isEmpty ? nil : keyword)
@@ -182,8 +188,22 @@ final class SnippetLibrary {
             throw Failure.duplicate
         }
         var updated = items.filter { $0.id != snippet.id }
-        updated.append(snippet)
+        var replacement = snippet
+        replacement.setPinned(items.first { $0.id == snippet.id }?.isPinned ?? false)
+        updated.append(replacement)
         try persist(updated.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
+    }
+
+    func matching(_ query: String) -> [Snippet] {
+        let found = items.filter { $0.matches(query) }
+        return found.filter(\.isPinned) + found.filter { !$0.isPinned }
+    }
+
+    func togglePin(_ id: UUID) throws {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        var updated = items
+        updated[index].setPinned(!items[index].isPinned)
+        try persist(updated)
     }
 
     func exportSnapshot() throws -> [Snippet] {

@@ -755,7 +755,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
             catch { matches = []; quicklinkError = "Could not read saved Quicklinks" }
         } else if browsingSnippets {
-            matches = snippetLibrary.items.filter { $0.matches(query) }.map(SearchResult.snippet)
+            matches = snippetLibrary.matching(query).map(SearchResult.snippet)
         } else if browsingEmoji {
             matches = emojiGrid.load(query).map(SearchResult.emoji)
         } else if browsingHistory {
@@ -1381,9 +1381,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             choices = [("Open", #selector(openSelection)), (FilePreview.title, #selector(quickLookFile)), (FileViewer.revealTitle(), #selector(revealFile))]
         } else if browsingSnippets || selectedSnippet != nil {
             var items: [(String, Selector)] = []
-            if case .snippet = selectedResult {
+            if case let .snippet(item) = selectedResult {
                 if canInsert { items.append(("Paste Snippet", #selector(openSelection))) }
-                items += [("Copy Snippet", #selector(copySnippet)), ("Edit Snippet…", #selector(editSnippet)), ("Delete Snippet…", #selector(deleteSnippet))]
+                items += [("Copy Snippet", #selector(copySnippet)),
+                          (item.isPinned ? Snippet.unpinTitle : Snippet.pinTitle, #selector(toggleSnippetPin)),
+                          ("Edit Snippet…", #selector(editSnippet)), ("Delete Snippet…", #selector(deleteSnippet))]
             }
             if browsingSnippets {
                 items.append((Snippet.importTitle, #selector(importSnippets)))
@@ -2373,6 +2375,15 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     @objc private func createSnippet() { showSnippetEditor(nil) }
 
+    @objc private func toggleSnippetPin() {
+        guard let item = selectedSnippet else { return }
+        do {
+            try snippetLibrary.togglePin(item.id)
+            refresh()
+            if let index = matches.firstIndex(where: { favoriteID($0) == .snippet(item.id) }) { select(index) }
+        } catch { footer.stringValue = error.localizedDescription }
+    }
+
     @objc private func editSnippet() {
         if case let .snippet(item) = selectedResult { showSnippetEditor(item) }
     }
@@ -2803,7 +2814,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             type = "Command"
         case let .snippet(item):
             title = item.name
-            icon = NSImage(systemSymbolName: "text.quote", accessibilityDescription: nil)
+            icon = NSImage(systemSymbolName: item.isPinned ? Snippet.pinSymbol : "text.quote", accessibilityDescription: item.isPinned ? "Pinned" : nil)
             type = item.keyword.isEmpty ? "Snippet" : item.keyword
         case .emojiCommand:
             title = Self.emojiTitle
