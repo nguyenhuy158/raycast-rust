@@ -155,15 +155,15 @@ enum QuicklinkChange {
 }
 
 struct QuicklinkTemplate {
-    private static let placeholderPattern = try! NSRegularExpression(pattern: #"[{](?:argument(?: name="(?<name>[^"{}]+)")?|(?<clipboard>clipboard))(?<modifiers>\#(PlaceholderModifier.chainPattern))[}]|[{]query[}]"#)
+    private static let placeholderPattern = try! NSRegularExpression(pattern: #"[{](?:argument(?: name="(?<name>[^"{}]+)")?|(?<clipboard>clipboard)|(?<temporal>\#(TemporalPlaceholder.names))(?<options>(?: +(?:\#(TemporalPlaceholder.attribute)))*))(?<modifiers>\#(PlaceholderModifier.chainPattern))[}]|[{]query[}]"#)
     private static let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_~.")
     private static let maximumArguments = 3
     private static let schemeSeparator = "://"
     private static let allowedSchemes: Set<String> = ["http", "https", "spotify", "slack", "shortcuts"]
     private static let legacyName = "query"
     private let parts: [String]
-    private enum Field: String { case name, clipboard, modifiers }
-    private enum Source { case argument(Int), clipboard }
+    private enum Field: String { case name, clipboard, modifiers, temporal, options }
+    private enum Source { case argument(Int), clipboard, temporal(TemporalPlaceholder, String) }
     private struct Substitution {
         let source: Source
         let modifiers: [PlaceholderModifier]
@@ -172,7 +172,7 @@ struct QuicklinkTemplate {
             if input.isEmpty {
                 switch source {
                 case .clipboard: return ""
-                case .argument: return nil
+                case .argument, .temporal: return nil
                 }
             }
             var value = input
@@ -217,6 +217,9 @@ struct QuicklinkTemplate {
             let input: Source
             if match.range(withName: Field.clipboard.rawValue).location != NSNotFound {
                 input = .clipboard
+            } else if match.range(withName: Field.temporal.rawValue).location != NSNotFound {
+                guard let token = TemporalPlaceholder(rawValue: source.substring(with: match.range(withName: Field.temporal.rawValue))) else { return nil }
+                input = .temporal(token, source.substring(with: match.range(withName: Field.options.rawValue)))
             } else if let name, let existing = named[name] {
                 input = .argument(existing)
             } else {
@@ -236,7 +239,7 @@ struct QuicklinkTemplate {
         parts = pieces
     }
 
-    func destination(_ values: [String], clipboard: () -> String? = { nil }) -> URL? {
+    func destination(_ values: [String], at date: Date = Date(), timeZone: TimeZone = .current, clipboard: () -> String? = { nil }) -> URL? {
         guard values.count == fields.count else { return nil }
         if let path { return URL(fileURLWithPath: path) }
         lazy var copiedText = clipboard() ?? ""
@@ -246,6 +249,9 @@ struct QuicklinkTemplate {
             switch substitution.source {
             case let .argument(slot): value = values[slot]
             case .clipboard: value = copiedText
+            case let .temporal(token, options):
+                guard let rendered = token.render(attributes: options, date: date, zone: timeZone) else { return nil }
+                value = rendered
             }
             guard let encoded = substitution.render(value) else { return nil }
             result += encoded + parts[index + 1]

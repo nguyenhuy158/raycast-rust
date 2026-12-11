@@ -80,3 +80,20 @@ let clipboardOnly = QuicklinkTemplate("https://example.org/{clipboard|json-strin
 precondition(clipboardOnly.fields.isEmpty && clipboardOnly.destination([], clipboard: { privateBoard.string(forType: .string) })?.absoluteString == "https://example.org/")
 precondition(QuicklinkTemplate("https://example.org/static")!.destination([], clipboard: { fatalError("Unexpected clipboard access") }) != nil)
 precondition(QuicklinkTemplate("https://{clipboard|raw}/") == nil)
+
+let atMidnight = ISO8601DateFormatter().date(from: "2024-02-29T00:15:00Z")!
+let utc = TimeZone(secondsFromGMT: 0)!
+let mixedDate = QuicklinkTemplate(#"https://example.com/{date format="yyyy-MM-dd" offset=+1d}/{time format="HH:mm"}/{day locale="en-US" | lowercase}?q={argument}"#)!
+precondition(mixedDate.fields.count == 1)
+precondition(mixedDate.destination(["A B"], at: atMidnight, timeZone: utc)?.absoluteString == "https://example.com/2024-03-01/00%3A15/thursday?q=A%20B")
+let frenchDate = QuicklinkTemplate(#"https://example.com/?day={day locale="fr-FR" offset="-1d" | uppercase}"#)!
+precondition(frenchDate.fields.isEmpty && frenchDate.destination([], at: atMidnight, timeZone: utc)?.query == "day=MERCREDI")
+let parts = QuicklinkTemplate(#"https://example.com/{datetime format="yyyy/MM/dd HH-mm" offset="+1M -1h" | percent-encode}"#)!
+precondition(parts.destination([], at: atMidnight, timeZone: utc)?.absoluteString == "https://example.com/2024%2F03%2F28%2023-15")
+for invalid in [#"{date format="yyyy" locale="fr-FR"}"#, #"{time locale="xx-Unknown"}"#, "{day offset=1}", "{date offset=+ 2d}", "{time offset=+2h offset=+3h}"] {
+    precondition(QuicklinkTemplate("https://example.com/" + invalid)?.destination([], at: atMidnight, timeZone: utc) == nil)
+}
+precondition(QuicklinkTemplate("https://{date}.example.com/path") == nil)
+let westernZone = TimeZone(secondsFromGMT: -8 * 3600)!
+let localDay = QuicklinkTemplate(#"https://example.com/{date format="yyyy-MM-dd"}/{time format="HH-mm"}"#)!
+precondition(localDay.destination([], at: atMidnight, timeZone: westernZone)?.path == "/2024-02-28/16-15")
