@@ -920,7 +920,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if let calculatorStatus { footer.stringValue = calculatorStatus }
         if browsingEmoji {
             section.stringValue = "Results  " + String(matches.count)
-            footer.stringValue = matches.isEmpty ? "No matching emoji or symbols" : (canInsert ? "Return to insert · Esc to go back" : "Copy, then paste in your destination app")
+            footer.stringValue = matches.isEmpty ? "No matching emoji or symbols" : (emojiAction == .paste ? "Return to insert · Esc to go back" : "Return to copy · Esc to go back")
         }
         if browsingSnippets {
             section.stringValue = Snippet.searchTitle
@@ -992,7 +992,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         case .snippet: title = canInsert ? "Paste Snippet" : "Copy Snippet"
         case .exportSnippets, .importSnippets, .createSnippet, .searchSnippets: title = "Open Command"
         case let .emoji(item):
-            title = canInsert ? "Insert Emoji" : "Copy Emoji"
+            title = emojiAction.rawValue
             footer.stringValue = (emojiGrid.pinned(item) ? "Pinned · " : "") + item.name
         case .application: title = "Open Application"
         case .quicklink: title = "Open Quicklink"
@@ -1467,8 +1467,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         } else if case let .queryAction(action) = selectedResult {
             choices = [(action.title, #selector(openSelection))]
         } else if browsingEmoji, case let .emoji(item) = selectedResult {
-            var list: [(String, Selector)] = canInsert ? [("Insert Emoji", #selector(openSelection))] : []
-            list.append(("Copy Emoji", #selector(copyEmoji)))
+            let paste = (EmojiPrimaryAction.paste.rawValue, #selector(insertSelectedEmoji))
+            let copy = (EmojiPrimaryAction.copy.rawValue, #selector(copyEmoji))
+            var list: [(String, Selector)] = canInsert ? (emojiAction == .paste ? [paste, copy] : [copy, paste]) : [copy]
             if canInsert { list.append(("Paste and Keep Window Open", #selector(keepEmojiOpen))) }
             list.append(("Copy Unicode", #selector(copyEmojiUnicode)))
             list.append((emojiGrid.pinned(item) ? "Unpin Emoji" : "Pin Emoji", #selector(pinEmoji)))
@@ -2201,8 +2202,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             refresh()
             return
         }
-        if case let .emoji(emoji) = selectedResult {
-            if canInsert { pasteIntoTarget(text: emojiGrid.glyph(emoji)) } else { copyEmoji() }
+        if case .emoji = selectedResult {
+            if emojiAction == .paste { insertSelectedEmoji() } else { copyEmoji() }
             return
         }
         if case .settingsCommand = selectedResult { showSettings(); return }
@@ -2588,6 +2589,13 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         footer.stringValue = copied ? "Emoji copied" : "Copy failed"
     }
 
+    private var emojiAction: EmojiPrimaryAction { EmojiPrimaryAction.read().available(canInsert: canInsert) }
+
+    @objc private func insertSelectedEmoji() {
+        guard case let .emoji(emoji) = selectedResult else { return }
+        pasteIntoTarget(text: emojiGrid.glyph(emoji))
+    }
+
     @objc private func copyEmoji() {
         guard case let .emoji(emoji) = selectedResult else { return }
         copyEmojiText(emojiGrid.glyph(emoji))
@@ -2600,7 +2608,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private func pasteIntoTarget(text: String? = nil, keepOpen: Bool = false) {
         guard let target = pasteTarget, !target.isTerminated, AXIsProcessTrusted() else {
-            footer.stringValue = text == nil ? "Copied. Press ⌘V in the destination app." : "Choose Actions → Copy Emoji, or allow Accessibility to insert."
+            footer.stringValue = text == nil ? "Copied. Press ⌘V in the destination app." : "Choose Actions → Copy to Clipboard, or allow Accessibility to insert."
             return
         }
         if keepOpen { panel.orderOut(nil) } else { dismiss() }

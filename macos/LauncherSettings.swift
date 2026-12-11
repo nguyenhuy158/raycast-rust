@@ -10,7 +10,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private static let invalidHint = "Include Control, Option or Command, or press a function key."
     private static let inset: CGFloat = 22
     private static let spacing: CGFloat = 12
-    private static let size = NSSize(width: 490, height: 624)
+    private static let size = NSSize(width: 490, height: 660)
     private static let rootFilesPreference = "includeFilesInRootSearch"
     private static let rootFilesTitle = "Include Files in Root Search"
     static var includesRootFiles: Bool { UserDefaults.standard.object(forKey: rootFilesPreference) as? Bool ?? true }
@@ -32,6 +32,8 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private let recognitionMode = NSPopUpButton()
     private let retention = NSPopUpButton()
     private let primaryAction = NSPopUpButton()
+    private let emojiPrimaryAction = NSPopUpButton()
+    private let emojiDefaults: UserDefaults
     private let exclusions = NSPopUpButton()
     private let removeExclusion = NSButton(title: "Remove", target: nil, action: nil)
     private let sequence: ClipboardSequence
@@ -48,7 +50,8 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private let hint = NSTextField(wrappingLabelWithString: instructions)
     private var monitor: Any?
 
-    init(binding: GlobalShortcut, commandKeys: CommandHotkeys, history: ClipboardHistory, sequence: ClipboardSequence, focusStore: FocusStore, fileSearch: FileSearch = FileSearch(), didChange: @escaping () -> Void) {
+    init(binding: GlobalShortcut, commandKeys: CommandHotkeys, history: ClipboardHistory, sequence: ClipboardSequence, focusStore: FocusStore, fileSearch: FileSearch = FileSearch(), emojiDefaults: UserDefaults = .standard, didChange: @escaping () -> Void) {
+        self.emojiDefaults = emojiDefaults
         scopeSettings = FileSearchScopeSettings(search: fileSearch)
         self.focusStore = focusStore
         self.commandKeys = commandKeys
@@ -144,7 +147,13 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         includeRootFiles.target = self
         includeRootFiles.action = #selector(changeRootFiles)
         let fileOptions = NSStackView(views: [includeRootFiles, folders])
-        let stack = NSStackView(views: [row, hint, commandRow, recordingRow, recognitionRow, excludedLabel, excludeRow, sourceHint, retentionRow, primaryRow, plainText, updateHistory, timeoutRow, newline, snoozeRow, restoreHiddenApps, fileOptions])
+        emojiPrimaryAction.addItems(withTitles: EmojiPrimaryAction.allCases.map(\.rawValue))
+        emojiPrimaryAction.selectItem(withTitle: EmojiPrimaryAction.read(from: emojiDefaults).rawValue)
+        emojiPrimaryAction.setAccessibilityLabel(EmojiPrimaryAction.label)
+        emojiPrimaryAction.target = self
+        emojiPrimaryAction.action = #selector(changeEmojiPrimaryAction)
+        let emojiRow = NSStackView(views: [NSTextField(labelWithString: EmojiPrimaryAction.label), emojiPrimaryAction])
+        let stack = NSStackView(views: [row, hint, commandRow, recordingRow, recognitionRow, excludedLabel, excludeRow, sourceHint, retentionRow, primaryRow, plainText, updateHistory, timeoutRow, newline, snoozeRow, restoreHiddenApps, fileOptions, emojiRow])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = Self.spacing
@@ -160,6 +169,12 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         refreshClipboard()
         panel.center()
         display()
+    }
+
+    @objc private func changeEmojiPrimaryAction() {
+        guard let title = emojiPrimaryAction.titleOfSelectedItem, let choice = EmojiPrimaryAction(rawValue: title) else { return }
+        choice.save(to: emojiDefaults)
+        didChange()
     }
 
     @objc private func changeRootFiles() {
