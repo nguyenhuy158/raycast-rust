@@ -29,3 +29,9 @@ precondition(Set(visible).count == visible.count && !visible.contains(.settings)
 for _ in 0..<32 { suggestions.record(.emojiPicker) }
 precondition(!suggestions.ranked(excluding: [], available: { _ in true }).contains(app))
 print("Suggestions defaults, recency ties, frequency, favorites, persistence and capped history passed")
+
+let libraryKey = "fixtureLibraryPins"
+var libraryPins = Favorites(defaults: defaults, key: libraryKey)
+try libraryPins.toggle(sameName)
+precondition(Favorites(defaults: defaults, key: libraryKey).ids == [sameName])
+precondition(Favorites(defaults: defaults).ids == restored.ids)
