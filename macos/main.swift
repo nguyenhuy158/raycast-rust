@@ -1427,6 +1427,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             if !importingClipboard {
                 items.append(("Import Raycast Clipboard History…", #selector(importClipboard)))
                 items.append((RaycastV1Clipboard.actionTitle, #selector(importV1Clipboard)))
+                items.append((ClipboardPNGRecovery.actionTitle, #selector(recoverCachedPNGs)))
             }
             choices = items
         } else if case let .systemCommand(command) = selectedResult {
@@ -1639,6 +1640,43 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 self.refresh()
                 self.footer.stringValue = "Imported \(added) new entries"
             } catch { self.footer.stringValue = error.localizedDescription }
+        }
+    }
+
+    @objc private func recoverCachedPNGs() {
+        guard !importingClipboard else { return }
+        let picker = NSOpenPanel()
+        picker.title = "Choose a Clipboard Cache Backup Folder"
+        picker.message = "Choose the folder containing the PNG files. Only files directly inside this folder are checked."
+        picker.canChooseFiles = false
+        picker.canChooseDirectories = true
+        picker.beginSheetModal(for: panel) { [weak self] response in
+            guard response == .OK, let self, let folder = picker.url else { return }
+            self.importingClipboard = true
+            self.footer.stringValue = "Checking PNG files…"
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Result { try ClipboardPNGRecovery(folder: folder) }
+                DispatchQueue.main.async {
+                    switch result {
+                    case let .failure(error):
+                        self.importingClipboard = false
+                        self.footer.stringValue = error.localizedDescription
+                    case let .success(batch):
+                        let alert = batch.preview(in: self.history)
+                        let canRecover = alert.buttons.count > 1
+                        alert.beginSheetModal(for: self.panel) { response in
+                            defer { self.importingClipboard = false }
+                            guard canRecover, response == .alertFirstButtonReturn else { self.refresh(); return }
+                            do {
+                                let folder = self.history.archive.deletingLastPathComponent().appendingPathComponent("Clipboard Migration Backups", isDirectory: true)
+                                let added = try batch.apply(to: self.history, backupDirectory: folder)
+                                self.refresh()
+                                self.footer.stringValue = "Recovered \(added) new images"
+                            } catch { self.footer.stringValue = error.localizedDescription }
+                        }
+                    }
+                }
+            }
         }
     }
 
