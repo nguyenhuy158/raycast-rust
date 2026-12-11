@@ -32,8 +32,11 @@ struct V1ClipboardPreview {
         guard !items.isEmpty else { return 0 }
         let plainType = NSPasteboard.PasteboardType.string.rawValue
         var existing: [Data: [ClipboardEntry]] = [:]
+        var edited = [Data: [ClipboardEntry]]()
         for entry in history.entries where entry.items.count == 1 {
-            if let item = entry.items.first, item.count == 1, let text = item[plainType] {
+            if let identity = entry.editedImportIdentity {
+                edited[identity.plain ?? identity.full, default: []].append(entry)
+            } else if let item = entry.items.first, item.count == 1, let text = item[plainType] {
                 existing[text, default: []].append(entry)
             }
         }
@@ -48,7 +51,10 @@ struct V1ClipboardPreview {
         for source in items {
             let bytes = Data(source.text.utf8)
             guard emitted.insert(bytes).inserted, let item = inputs[bytes] else { continue }
-            let matches = existing[bytes] ?? []
+            var matches = existing[bytes] ?? []
+            if !edited.isEmpty {
+                matches += edited[ClipboardImportIdentity.digest([[plainType: bytes]])] ?? []
+            }
             let prior = matches.first { $0.importedCreatedAt == unknownDate } ?? (matches.count == 1 ? matches.first : nil)
             if let prior, prior.importedCreatedAt != nil, !item.pinned || prior.importedPinned == true { continue }
             entries.append(try ClipboardEntry(importedTexts: [item.text], pinned: item.pinned, createdAt: prior?.importedCreatedAt ?? unknownDate))
