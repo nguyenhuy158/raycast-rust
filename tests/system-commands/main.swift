@@ -32,3 +32,14 @@ let script = NSAppleScript(source: SystemAppearance.script)!
 var error: NSDictionary?
 precondition(script.compileAndReturnError(&error), String(describing: error))
 print("Volume presets, clamped steps, repeated mute, isolated appearance routing and script compilation passed")
+
+for percent in [0, 37, 100] {
+    try SystemCommand.setVolume.run(percentage: String(percent), output: { device })
+    precondition(device.level == Float(percent) / 100)
+}
+for invalid in ["", "-1", "101", "not a percentage"] {
+    do {
+        try SystemCommand.setVolume.run(percentage: invalid, output: { fatalError("Invalid input accessed device") })
+        fatalError("Accepted invalid percentage")
+    } catch {}
+}
