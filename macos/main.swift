@@ -207,6 +207,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private let sequence = ClipboardSequence()
     private static let pasteActivationDelay = DispatchTimeInterval.milliseconds(150)
     private var importingClipboard = false
+    private var pendingV1Failure: (Error, V1ClipboardPreview?)?
     private var actionPanel: ActionPanel?
     private var snippetEditor: SnippetEditor?
     private let snippetLibrary = SnippetLibrary()
@@ -499,7 +500,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     private func reopenLauncher() {
-        guard resumeAfterOutsideClick else { show(); return }
+        guard resumeAfterOutsideClick, pendingV1Failure == nil else { show(); return }
         resumeAfterOutsideClick = false
         let priorTarget = pasteTarget
         if let front = NSWorkspace.shared.frontmostApplication, front != .current { pasteTarget = front }
@@ -541,6 +542,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(field)
+        if let (error, prior) = pendingV1Failure {
+            pendingV1Failure = nil
+            showV1ScanFailure(error, prior: prior)
+        }
         reminderTimer?.invalidate()
         if schedule.remindersEnabled, schedule.access == .available {
             schedule.reload(keepingSnapshot: calendarMenu.showing)
@@ -1561,7 +1566,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         guard !importingClipboard else { return }
         let alert = NSAlert()
         alert.messageText = "Preview Raycast v1 clipboard text?"
-        alert.informativeText = "Raycast Rust will open the English Clipboard History view in Raycast v1 and select entries to verify their text and pins. Keep Raycast in front while it scans. Press Escape to cancel. Your system clipboard stays untouched."
+        alert.informativeText = "Raycast Rust will open the English Clipboard History view in Raycast v1 and select entries to verify their text and pins. Keep Raycast in front while it scans. If another app takes focus, reopen Raycast Rust to review the interruption and retry. Press Escape to cancel. Your system clipboard stays untouched."
         alert.addButton(withTitle: "Preview")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: panel) { [weak self] response in
@@ -1577,18 +1582,36 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             let result = Result { try RaycastV1Clipboard().scan(resuming: prior) }
             DispatchQueue.main.async {
                 self.importingClipboard = false
+                if case let .failure(error) = result,
+                   let interruption = error as? RaycastV1Clipboard.Interruption, interruption.lostFocus,
+                   !self.panel.isKeyWindow {
+                    self.pendingV1Failure = (error, prior)
+                    return
+                }
                 NSApp.activate(ignoringOtherApps: true)
                 self.panel.makeKeyAndOrderFront(nil)
                 switch result {
                 case let .success(batch): self.previewV1Clipboard(batch)
                 case let .failure(error):
-                    self.footer.stringValue = error.localizedDescription
-                    if let prior {
-                        var verified = prior
-                        verified.cursor = nil
-                        self.previewV1Clipboard(verified)
-                    }
+                    self.showV1ScanFailure(error, prior: prior)
                 }
+            }
+        }
+    }
+
+    private func showV1ScanFailure(_ error: Error, prior: V1ClipboardPreview?) {
+        let alert = NSAlert()
+        alert.messageText = "Clipboard preview stopped"
+        alert.informativeText = error.localizedDescription + " Nothing was imported. Retry starts a new scan. Leave Raycast Clipboard History in front and avoid copying until the preview is ready."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Retry from Start")
+        if prior != nil { alert.addButton(withTitle: "Review Earlier Preview") }
+        alert.beginSheetModal(for: panel) { [weak self] response in
+            guard let self else { return }
+            if response == .alertSecondButtonReturn { self.scanV1Clipboard() }
+            if response == .alertThirdButtonReturn, var verified = prior {
+                verified.cursor = nil
+                self.previewV1Clipboard(verified)
             }
         }
     }

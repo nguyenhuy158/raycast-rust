@@ -110,17 +110,54 @@ enum V1ClipboardPosition {
 
 final class RaycastV1Clipboard {
     enum Failure: LocalizedError {
-        case permission, unavailable, busy, changed, restore, unsupported
+        case permission, unavailable, busy, changed, restore, unsupported, lostFocus, windowClosed, clipboardChanged
         var errorDescription: String? {
             switch self {
             case .permission: return "Allow Raycast Rust in System Settings → Privacy & Security → Accessibility, then retry."
             case .unavailable: return "Install or start Raycast v1 on this Mac."
             case .busy: return "Close other Raycast windows before starting the import."
-            case .changed: return "The source window, clipboard or selection changed. The scan was cancelled."
-            case .restore: return "Could not verify the original Raycast selection. No entries were imported."
+            case .lostFocus: return "Raycast was no longer the frontmost app."
+            case .windowClosed: return "The original Raycast Clipboard History window closed or changed."
+            case .clipboardChanged: return "The system clipboard changed during the scan."
+            case .changed: return "The selected row or the source list changed during the scan."
+            case .restore: return "The original selection could not be verified in Raycast Clipboard History."
             case .unsupported: return "Could not identify the English Raycast v1 Clipboard History view."
             }
         }
+    }
+
+    struct Interruption: LocalizedError {
+        let cause: Failure
+        let restored: Bool
+        let lostFocus: Bool
+
+        var errorDescription: String? {
+            var message = cause.localizedDescription
+            if lostFocus && cause != .lostFocus { message += " Raycast also lost focus." }
+            if !restored && cause != .restore { message += " The original selection could not be verified." }
+            return message
+        }
+    }
+
+    static func finishScan(_ result: Result<V1ClipboardPreview, Error>, state: () -> Failure?,
+                           restore: () -> Bool, close: () -> Void) throws -> V1ClipboardPreview {
+        let scanFailure: Failure?
+        switch result {
+        case .success: scanFailure = nil
+        case let .failure(error): scanFailure = error as? Failure ?? .changed
+        }
+        let initial = state()
+        let canRestore = ![scanFailure, initial].contains(.lostFocus) && ![scanFailure, initial].contains(.windowClosed)
+        let restored = canRestore && restore()
+        let final = state()
+        let lostFocus = initial == .lostFocus || final == .lostFocus
+        if restored && final != .lostFocus && final != .windowClosed { close() }
+        if let scanFailure {
+            throw Interruption(cause: scanFailure, restored: restored, lostFocus: lostFocus || scanFailure == .lostFocus)
+        }
+        if let reason = initial ?? final { throw Interruption(cause: reason, restored: restored, lostFocus: lostFocus) }
+        guard restored else { throw Interruption(cause: .restore, restored: false, lostFocus: lostFocus) }
+        return try result.get()
     }
 
     private enum Key {
@@ -225,20 +262,31 @@ final class RaycastV1Clipboard {
         }
         let end = Date().addingTimeInterval(Self.openTimeout)
         var source: AXUIElement?
+        var wasFrontmost = false
         repeat {
+            if NSWorkspace.shared.frontmostApplication == app { wasFrontmost = true }
             if NSWorkspace.shared.frontmostApplication == app, let window = children(root, Key.windows).first, tables(window) != nil { source = window; break }
             Thread.sleep(forTimeInterval: Self.settleInterval)
         } while Date() < end
+        if source == nil && wasFrontmost && NSWorkspace.shared.frontmostApplication != app {
+            throw Interruption(cause: .lostFocus, restored: true, lostFocus: true)
+        }
         guard let window = source, let (list, info) = tables(window), let original = children(list, Key.selected).first else { throw Failure.unsupported }
-        defer { if wasClosed { closeOpenedWindow(window) } }
         let originalRows = children(list, Key.rows)
         guard let originalIndex = originalRows.firstIndex(where: { CFEqual($0, original) }) else { throw Failure.unsupported }
         let originalLabel = labels(originalRows[originalIndex])
         guard !originalLabel.isEmpty else { throw Failure.unsupported }
-        let result = Result { try collect(window, list: list, info: info, previous: previous) }
-        guard verifyPosition(originalIndex, expected: originalLabel, list: list, readLabels: labels,
-                             mustSelect: true, valid: { self.owns(window) }) else { throw Failure.restore }
-        return try result.get()
+        let version = NSPasteboard.general.changeCount
+        func state() -> Failure? {
+            guard NSWorkspace.shared.frontmostApplication == app else { return .lostFocus }
+            guard children(root, Key.windows).contains(where: { CFEqual($0, window) }) else { return .windowClosed }
+            return NSPasteboard.general.changeCount == version ? nil : .clipboardChanged
+        }
+        let result = Result { try collect(window, list: list, info: info, previous: previous, version: version, state: state) }
+        return try Self.finishScan(result, state: state, restore: {
+            self.verifyPosition(originalIndex, expected: originalLabel, list: list, readLabels: self.labels,
+                                mustSelect: true, valid: { self.owns(window) })
+        }, close: { if wasClosed { self.closeOpenedWindow(window) } })
     }
 
     private func owns(_ window: AXUIElement) -> Bool {
@@ -272,22 +320,26 @@ final class RaycastV1Clipboard {
         }, reveal: { reveal(index) }, wait: wait)
     }
 
-    private func collect(_ window: AXUIElement, list: AXUIElement, info: AXUIElement, previous: V1ClipboardPreview?) throws -> V1ClipboardPreview {
-        let version = NSPasteboard.general.changeCount
+    private func collect(_ window: AXUIElement, list: AXUIElement, info: AXUIElement, previous: V1ClipboardPreview?, version: Int, state: () -> Failure?) throws -> V1ClipboardPreview {
         let cursor = previous?.cursor
-        let ownsSource = { self.owns(window) && NSPasteboard.general.changeCount == version }
+        var interruption: Failure?
+        func ownsSource() -> Bool {
+            interruption = interruption ?? state()
+            return interruption == nil
+        }
+        func reason() -> Failure { interruption ?? state() ?? .changed }
         if let cursor {
-            guard cursor.version == version else { throw Failure.changed }
+            guard cursor.version == version else { throw Failure.clipboardChanged }
             guard cursor.next > 0, verifyPosition(cursor.next - 1, expected: cursor.label, list: list, readLabels: rowLabels,
-                    mustSelect: false, valid: ownsSource) else { throw Failure.changed }
+                    mustSelect: false, valid: ownsSource) else { throw reason() }
         }
         if let cursor, let previous, children(list, Key.rows).count == cursor.next {
             let end = Date().addingTimeInterval(Self.openTimeout)
             let rows = children(list, Key.rows)
-            guard ownsSource(), rows.indices.contains(cursor.next - 1) else { throw Failure.changed }
+            guard ownsSource(), rows.indices.contains(cursor.next - 1) else { throw reason() }
             _ = select(rows[cursor.next - 1], in: list)
             while children(list, Key.rows).count == cursor.next {
-                guard ownsSource() else { throw Failure.changed }
+                guard ownsSource() else { throw reason() }
                 if Date() >= end { return previous }
                 Thread.sleep(forTimeInterval: Self.settleInterval)
             }
@@ -304,20 +356,20 @@ final class RaycastV1Clipboard {
         while true {
             let rows = children(list, Key.rows)
             if start > 0 {
-                guard rows.count >= start else { throw Failure.changed }
+                guard rows.count >= start else { throw reason() }
                 let anchor = rows[start - 1]
                 if !V1ClipboardPosition.matches(anchorLabels, rowLabels(anchor)) {
                     guard verifyPosition(start - 1, expected: anchorLabels, list: list, readLabels: rowLabels,
-                                         mustSelect: false, valid: ownsSource) else { throw Failure.changed }
+                                         mustSelect: false, valid: ownsSource) else { throw reason() }
                 }
             }
             var lastLoaded: Int?
             if start == rows.count {
-                guard owns(window), NSPasteboard.general.changeCount == version else { throw Failure.changed }
+                guard ownsSource() else { throw reason() }
                 return preview
             }
             for index in start..<rows.count {
-                guard NSPasteboard.general.changeCount == version, NSWorkspace.shared.frontmostApplication == app else { throw Failure.changed }
+                guard ownsSource() else { throw reason() }
                 guard index < Self.rowLimit, bytes < Self.byteLimit else { preview.limited = true; return preview }
                 if Date() >= deadline, next > start || next > (cursor?.next ?? 0) {
                     preview.limited = true
@@ -343,6 +395,7 @@ final class RaycastV1Clipboard {
                     if !parts.isEmpty { preview.unverified += 1 }
                     continue
                 }
+                guard ownsSource() else { throw reason() }
                 guard select(row, in: list) else { preview.unverified += 1; continue }
                 Thread.sleep(forTimeInterval: Self.settleInterval)
                 let details = children(info, Key.rows).map(labels)
@@ -351,7 +404,7 @@ final class RaycastV1Clipboard {
                 let area = isText ? elements(window, with: Self.detailRole).first : nil
                 let value = area.flatMap { attribute($0, Key.value) as? String }
                 let length = area.flatMap { attribute($0, Key.characters) as? Int }
-                guard children(list, Key.selected).first.map({ CFEqual($0, row) }) == true else { throw Failure.changed }
+                guard ownsSource(), children(list, Key.selected).first.map({ CFEqual($0, row) }) == true else { throw reason() }
                 if let value, value.utf8.count > Self.byteLimit - bytes { preview.limited = true; return preview }
                 let prior = preview.items.count
                 preview.inspect(label: names[0], pinned: pinned, isText: isText, characterCount: count, detail: value, accessibleLength: length)
