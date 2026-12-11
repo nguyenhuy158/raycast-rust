@@ -54,3 +54,9 @@ precondition(rootSearch.currentEditor() === window.firstResponder)
 closed = false
 precondition(panel.handle(kVK_ANSI_K, modifiers: .command) && closed)
 print("Action panel filtering, arrows, Return payload, Escape, Cmd-K and focus return passed")
+
+precondition(QueryAction.localPath("relative/path") == nil)
+precondition(QueryAction.localPath("https://example.com/path") == nil)
+precondition(QueryAction.localPath("/a folder/test.txt") == "/a folder/test.txt")
+precondition(QueryAction.localPath("~/a folder/test.txt") == NSHomeDirectory() + "/a folder/test.txt")
+precondition(!QueryAction.openPath.open(query: NSTemporaryDirectory() + UUID().uuidString))
