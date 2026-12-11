@@ -446,7 +446,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         NSLayoutConstraint.activate([
             quicklinkTags.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Layout.inset),
             quicklinkTags.centerYAnchor.constraint(equalTo: field.centerYAnchor),
-            quicklinkTags.widthAnchor.constraint(lessThanOrEqualToConstant: Layout.size.width / 3),
+            quicklinkTags.widthAnchor.constraint(equalToConstant: Layout.size.width / 4),
             clipboardTypes.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Layout.inset),
             clipboardTypes.centerYAnchor.constraint(equalTo: field.centerYAnchor),
             clipboardDetail.topAnchor.constraint(equalTo: topRule.bottomAnchor),
