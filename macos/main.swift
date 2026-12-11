@@ -228,6 +228,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private lazy var commandKeys = CommandHotkeys { [weak self] in self?.runCommandShortcut($0) }
     private lazy var launcherShortcut = GlobalShortcut { [weak self] in self?.launcherShortcutPressed() }
 
+    private var outsideClickMonitor: Any?
+    private var resumeAfterOutsideClick = false
+
     private func launcherShortcutPressed() {
         if let recording = commandKeys.recording { recording(launcherShortcut.shortcut); return }
         guard settings?.cancelRecording() != true else { return }
@@ -251,6 +254,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         panel.isReleasedWhenClosed = false
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            self?.hideForOutsideClick()
+        }
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         for button in [NSWindow.ButtonType.closeButton, .zoomButton, .miniaturizeButton] {
             panel.standardWindowButton(button)?.isHidden = true
@@ -422,6 +428,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { note.save() ? .terminateNow : .terminateCancel }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
         snippetExpansion.stop()
         calendarMenu.stop()
         commandKeys.stop()
@@ -429,15 +436,30 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        show()
+        reopenLauncher()
         return true
     }
 
+    private func hideForOutsideClick() {
+        guard panel.isVisible, panel.attachedSheet == nil, panel.filePreview.urls.isEmpty else { return }
+        resumeAfterOutsideClick = true
+        panel.orderOut(nil)
+    }
+
+    private func reopenLauncher() {
+        guard resumeAfterOutsideClick else { show(); return }
+        resumeAfterOutsideClick = false
+        if let front = NSWorkspace.shared.frontmostApplication, front != .current { pasteTarget = front }
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+    }
+
     private func toggle() {
-        if panel.isKeyWindow { dismiss() } else { show() }
+        if panel.isKeyWindow { dismiss() } else { reopenLauncher() }
     }
 
     private func show() {
+        resumeAfterOutsideClick = false
         closeScreenshotSearch()
         panel.filePreview.close(returnToSearch: false)
         if let front = NSWorkspace.shared.frontmostApplication, front != .current { pasteTarget = front }
