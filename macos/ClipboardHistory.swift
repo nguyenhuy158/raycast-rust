@@ -116,7 +116,9 @@ struct ClipboardEntry: Codable, Equatable {
     let id: UUID
     var items: [[String: Data]]
     var copiedAt: Date?
-    let label: String
+    var label: String
+    var contentRevision: UUID?
+    var editedImportIdentity: ClipboardImportIdentity?
     var pinned: Bool
     var sourceApplicationName: String?
     var customName: String?
@@ -164,6 +166,9 @@ struct ClipboardEntry: Codable, Equatable {
         guard filter == nil || kind == filter else { return false }
         return query.isEmpty || label.localizedCaseInsensitiveContains(query)
             || customName?.localizedCaseInsensitiveContains(query) == true
+            || (contentRevision != nil && items.dropFirst().contains { item in
+                item[NSPasteboard.PasteboardType.string.rawValue].flatMap { String(data: $0, encoding: .utf8) }?.localizedCaseInsensitiveContains(query) == true
+            })
             || (!recognizedText.isEmpty && recognizedText.localizedCaseInsensitiveContains(query))
     }
 
@@ -229,6 +234,10 @@ struct ClipboardEntry: Codable, Equatable {
         importedPinned = pinned
     }
 
+    var byteCount: Int {
+        items.reduce(0) { total, types in total + types.values.reduce(0) { $0 + $1.count } }
+    }
+
     var images: [Data] {
         items.compactMap { $0[NSPasteboard.PasteboardType.png.rawValue] ?? $0[NSPasteboard.PasteboardType.tiff.rawValue] }
     }
@@ -245,13 +254,14 @@ struct ClipboardEntry: Codable, Equatable {
         }
     }
 
-    func snippetText(allowBlank: Bool = false) -> String? {
+    var editableTexts: [String]? {
         guard isTextGroup else { return nil }
-        var parts = [String]()
-        for item in items {
-            guard let text = ClipboardFormat.plainText.convert(item)?.string(forType: .string) else { return nil }
-            parts.append(text)
-        }
+        let parts = items.compactMap { ClipboardFormat.plainText.convert($0)?.string(forType: .string) }
+        return parts.count == items.count ? parts : nil
+    }
+
+    func snippetText(allowBlank: Bool = false) -> String? {
+        guard let parts = editableTexts else { return nil }
         let text = parts.joined(separator: Self.snippetSeparator)
         return !allowBlank && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
     }
@@ -504,7 +514,7 @@ final class ClipboardHistory {
             if item.isDurable { return true }
             guard recentCount < Self.entryLimit else { return false }
             recentCount += 1
-            let bytes = item.items.reduce(0) { total, types in total + types.values.reduce(0) { $0 + $1.count } }
+            let bytes = item.byteCount
             guard size + bytes <= Self.byteLimit else { return false }
             size += bytes
             return true
@@ -536,6 +546,57 @@ final class ClipboardHistory {
         changed?()
     }
 
+    enum EditError: LocalizedError {
+        case stale, tooLarge
+        var errorDescription: String? {
+            switch self {
+            case .stale: return "The entry changed. Reopen the editor to try again."
+            case .tooLarge: return "The edit exceeds the clipboard size limit."
+            }
+        }
+    }
+
+    func editContent(_ original: ClipboardEntry, texts: [String]) throws {
+        guard let index = entries.firstIndex(where: { $0.id == original.id }),
+              entries[index].items == original.items, let prior = original.editableTexts,
+              prior.count == texts.count else { throw EditError.stale }
+        var edited = entries[index]
+        var size = 0
+        for offset in texts.indices {
+            let text = texts[offset]
+            if !text.utf8.elementsEqual(prior[offset].utf8) {
+                guard text.utf8.count <= ClipboardEntry.maxBytes - size else { throw EditError.tooLarge }
+                let data = Data(text.utf8)
+                var representations = [NSPasteboard.PasteboardType.string.rawValue: data]
+                let urlType = NSPasteboard.PasteboardType.URL.rawValue
+                if edited.items[offset][urlType] != nil, !text.contains(where: \.isWhitespace),
+                   let url = URL(string: text), url.scheme != nil {
+                    representations[urlType] = data
+                }
+                edited.items[offset] = representations
+            }
+            for bytes in edited.items[offset].values {
+                guard bytes.count <= ClipboardEntry.maxBytes - size else { throw EditError.tooLarge }
+                size += bytes.count
+            }
+        }
+        guard original.items != edited.items else { return }
+        if edited.importedCreatedAt != nil, edited.editedImportIdentity == nil {
+            edited.editedImportIdentity = ClipboardImportIdentity(original.items)
+        }
+        edited.contentRevision = UUID()
+        edited.label = texts[0]
+        var next = entries
+        next[index] = edited
+        if edited.isDurable {
+            try storeDurable(next)
+        } else if next.lazy.filter({ !$0.isDurable }).reduce(0, { $0 + $1.byteCount }) > Self.byteLimit {
+            throw EditError.tooLarge
+        }
+        entries = next
+        changed?()
+    }
+
     func remove(_ id: UUID) throws {
         let next = entries.filter { $0.id != id }
         try storeDurable(next)
@@ -546,13 +607,11 @@ final class ClipboardHistory {
     func mergeImported(_ incoming: [ClipboardEntry]) throws -> Int {
         struct SourceKey: Hashable {
             let createdAt: String
-            let items: [[String: Data]]
+            let digest: Data
         }
-        let plainType = NSPasteboard.PasteboardType.string.rawValue
-        func plainKey(_ key: SourceKey) -> SourceKey? {
-            let plain = key.items.compactMap { item in item[plainType].map { [plainType: $0] } }
-            guard plain.count == key.items.count else { return nil }
-            return SourceKey(createdAt: key.createdAt, items: plain)
+        func keys(_ entry: ClipboardEntry, date: String) -> (SourceKey, SourceKey?) {
+            let identity = entry.editedImportIdentity ?? ClipboardImportIdentity(entry.items)
+            return (SourceKey(createdAt: date, digest: identity.full), identity.plain.map { SourceKey(createdAt: date, digest: $0) })
         }
         var enrichedSources: [SourceKey: Int] = [:]
         var next = entries
@@ -560,9 +619,9 @@ final class ClipboardHistory {
         var local: [[[String: Data]]: Int] = [:]
         for (index, entry) in next.enumerated() {
             if let date = entry.importedCreatedAt {
-                let key = SourceKey(createdAt: date, items: entry.items)
+                let (key, plain) = keys(entry, date: date)
                 sources[key] = index
-                if let plain = plainKey(key), plain != key { enrichedSources[plain] = index }
+                if let plain { enrichedSources[plain] = index }
             } else {
                 local[entry.items] = index
             }
@@ -571,12 +630,15 @@ final class ClipboardHistory {
         var added = 0
         for entry in incoming {
             guard let date = entry.importedCreatedAt else { throw CocoaError(.fileReadCorruptFile) }
-            let key = SourceKey(createdAt: date, items: entry.items)
-            let plain = plainKey(key)
-            let upgrade = plain.flatMap { $0 != key ? sources[$0] : nil }
+            let (key, plain) = keys(entry, date: date)
+            let upgrade = plain.flatMap { sources[$0] }
             if let index = sources[key] ?? upgrade ?? enrichedSources[key] {
                 if let plain, upgrade == index, sources[key] == nil {
-                    next[index].items = entry.items
+                    if next[index].editedImportIdentity == nil {
+                        next[index].items = entry.items
+                    } else {
+                        next[index].editedImportIdentity = ClipboardImportIdentity(entry.items)
+                    }
                     sources.removeValue(forKey: plain)
                     sources[key] = index
                     enrichedSources[plain] = index
@@ -599,7 +661,7 @@ final class ClipboardHistory {
                 next.append(entry)
                 added += 1
             }
-            if let plain, plain != key { enrichedSources[plain] = sources[key] }
+            if let plain { enrichedSources[plain] = sources[key] }
             updated = true
         }
         if updated {

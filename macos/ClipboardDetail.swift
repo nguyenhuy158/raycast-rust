@@ -16,6 +16,7 @@ final class ClipboardDetail: NSStackView {
     private let metadata = NSGridView()
     private let thumbnails = DispatchQueue(label: "clipboard.detail.thumbnails", qos: .userInitiated)
     private var thumbnailWork: DispatchWorkItem?
+    private var selectedRevision: UUID?
     private var selectedID: UUID?
 
     init() {
@@ -78,7 +79,8 @@ final class ClipboardDetail: NSStackView {
             return
         }
         isHidden = false
-        if selectedID != entry.id {
+        if selectedID != entry.id || selectedRevision != entry.contentRevision {
+            selectedRevision = entry.contentRevision
             selectedID = entry.id
             let value = entry.snippetText() ?? entry.displayName
             let color = entry.kind == .color ? NSColor(hexEncoded: value) : nil

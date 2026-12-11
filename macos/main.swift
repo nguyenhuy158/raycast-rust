@@ -1296,6 +1296,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 }
                 items = [(history.primaryAction.alternate.rawValue, #selector(alternateClipboardAction)), ("Rename Entry…", #selector(renameEntry)),
                          (entry.pinned ? "Unpin" : "Pin", #selector(pinEntry)), ("Delete Entry", #selector(deleteEntry))]
+                if entry.isTextGroup {
+                    let edit = menu.addItem(withTitle: ClipboardContentEditor.title, action: #selector(editClipboardContent(_:)), keyEquivalent: "")
+                    edit.target = self
+                    edit.representedObject = entry.id
+                }
                 let share = menu.addItem(withTitle: ClipboardShare.title, action: #selector(shareClipboardEntry(_:)), keyEquivalent: "")
                 share.target = self
                 share.representedObject = entry.id
@@ -1594,6 +1599,16 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     @objc private func filterClipboard() { refresh() }
+
+    @objc private func editClipboardContent(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID, let entry = history.entries.first(where: { $0.id == id }),
+              let texts = entry.editableTexts else { footer.stringValue = "Entry unavailable for editing"; return }
+        ClipboardContentEditor(texts).show(in: panel) { [weak self] values in
+            guard let self else { return }
+            do { try history.editContent(entry, texts: values) }
+            catch { footer.stringValue = "Could not save clipboard edit: " + error.localizedDescription }
+        }
+    }
 
     @objc private func renameEntry() {
         guard let entry = selectedClip else { return }
