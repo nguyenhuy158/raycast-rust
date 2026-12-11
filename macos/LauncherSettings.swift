@@ -10,7 +10,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     private static let invalidHint = "Include Control, Option or Command, or press a function key."
     private static let inset: CGFloat = 22
     private static let spacing: CGFloat = 12
-    private static let size = NSSize(width: 490, height: 660)
+    private static let size = NSSize(width: 490, height: 696)
     private static let rootFilesPreference = "includeFilesInRootSearch"
     private static let rootFilesTitle = "Include Files in Root Search"
     static var includesRootFiles: Bool { UserDefaults.standard.object(forKey: rootFilesPreference) as? Bool ?? true }
@@ -153,7 +153,8 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         emojiPrimaryAction.target = self
         emojiPrimaryAction.action = #selector(changeEmojiPrimaryAction)
         let emojiRow = NSStackView(views: [NSTextField(labelWithString: EmojiPrimaryAction.label), emojiPrimaryAction])
-        let stack = NSStackView(views: [row, hint, commandRow, recordingRow, recognitionRow, excludedLabel, excludeRow, sourceHint, retentionRow, primaryRow, plainText, updateHistory, timeoutRow, newline, snoozeRow, restoreHiddenApps, fileOptions, emojiRow])
+        let gaps = NSButton(title: WindowGapPreferences.title, target: self, action: #selector(showWindowGaps))
+        let stack = NSStackView(views: [row, hint, commandRow, recordingRow, recognitionRow, excludedLabel, excludeRow, sourceHint, retentionRow, primaryRow, plainText, updateHistory, timeoutRow, newline, snoozeRow, restoreHiddenApps, fileOptions, emojiRow, gaps])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = Self.spacing
@@ -189,6 +190,8 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         focusStore.snoozeDuration = duration
         didChange()
     }
+
+    @objc private func showWindowGaps() { WindowGapPreferences().show(in: panel) }
 
     @objc private func showFileScopes() {
         scopeSettings.show(in: panel, changed: didChange)

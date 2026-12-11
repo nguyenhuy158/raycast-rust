@@ -80,7 +80,8 @@ final class WindowManager {
         if let placement = command.placement {
             let top = CGDisplayBounds(CGMainDisplayID()).height
             let displays = NSScreen.screens.map { Self.display($0.frame, visible: $0.visibleFrame, primaryTop: top) }
-            guard let result = windowFrame(window: WindowRect(original), displays: displays, placement: placement) else { return "No usable display found." }
+            let gaps = WindowGapPreferences()
+            guard let result = windowFrame(window: WindowRect(original), displays: displays, placement: placement, windowGap: gaps.windowGap, screenGap: gaps.screenGap) else { return "No usable display found." }
             desired = result.rect
         } else {
             guard let previous = history.last(where: { CFEqual($0.window, window) }) else { return "No previous frame for this window." }
