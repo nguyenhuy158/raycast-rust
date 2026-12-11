@@ -163,9 +163,9 @@ let emphasisNote = FloatingNote(url: emphasisFile)
 let (emphasisPanel, emphasisEditor) = editor(for: emphasisNote)
 let emphasisText = "Status 🚀 ready for review"
 emphasisEditor.insertText(emphasisText, replacementRange: emphasisEditor.selectedRange())
-func toggleEmphasis(_ key: String, in panel: NSPanel, editor: NSTextView) {
+func toggleEmphasis(_ key: String, in panel: NSPanel, editor: NSTextView, modifiers: NSEvent.ModifierFlags = .command) {
     panel.makeFirstResponder(editor)
-    let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)!
+    let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)!
     precondition(panel.performKeyEquivalent(with: event))
 }
 func emphasize(_ word: String, with key: String) {
@@ -177,8 +177,10 @@ emphasize("ready", with: "i")
 precondition(emphasisEditor.string.contains("**_ready_**"))
 emphasize("ready", with: "i")
 emphasize("review", with: "i")
+emphasisEditor.setSelectedRange((emphasisEditor.string as NSString).range(of: "🚀"))
+toggleEmphasis("S", in: emphasisPanel, editor: emphasisEditor, modifiers: [.shift, .command])
 emphasisPanel.performClose(nil)
-let expectedMarkdown = "Status 🚀 **ready** for _review_"
+let expectedMarkdown = "Status ~~🚀~~ **ready** for _review_"
 let emphasisBytes = try String(contentsOf: emphasisFile, encoding: .utf8)
 precondition(emphasisBytes == expectedMarkdown)
 let restoredFormatting = FloatingNote(url: emphasisFile)
@@ -190,6 +192,11 @@ for (word, trait, key) in [("ready", NSFontTraitMask.boldFontMask, "b"), ("revie
     formatEditor.setSelectedRange(range)
     toggleEmphasis(key, in: formatPanel, editor: formatEditor)
 }
+let struck = (formatEditor.string as NSString).range(of: "🚀")
+precondition(formatEditor.textStorage!.attribute(.strikethroughStyle, at: struck.location, effectiveRange: nil) as? Int == NSUnderlineStyle.single.rawValue)
+formatEditor.setSelectedRange(struck)
+toggleEmphasis("S", in: formatPanel, editor: formatEditor, modifiers: [.shift, .command])
+precondition(formatEditor.textStorage!.attribute(.strikethroughStyle, at: formatEditor.selectedRange().location, effectiveRange: nil) == nil)
 precondition(formatEditor.string == emphasisText)
 formatEditor.setSelectedRange(NSRange(location: formatEditor.string.utf16.count, length: 0))
 toggleEmphasis("b", in: formatPanel, editor: formatEditor)
