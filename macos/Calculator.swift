@@ -58,6 +58,26 @@ struct CalculatorAnswer {
         "°C": UnitTemperature.celsius, "°F": UnitTemperature.fahrenheit, "K": UnitTemperature.kelvin
     ]
 
+    static func timeZone(_ query: String, now: Date = Date(), local: TimeZone = .current, locale: Locale = .current) -> Self? {
+        guard let result = calculateTimeZone(input: query, nowSeconds: Int64(now.timeIntervalSince1970.rounded(.down)), localZone: local.identifier) else { return nil }
+        let date = Date(timeIntervalSince1970: TimeInterval(result.instant))
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.timeZone = TimeZone(secondsFromGMT: Int(result.sourceOffset))
+        formatter.setLocalizedDateFormatFromTemplate("EEEEdMMMMjm")
+        let source = formatter.string(from: date)
+        formatter.dateFormat = "O"
+        let caption = source + ", " + formatter.string(from: date)
+        formatter.timeZone = TimeZone(secondsFromGMT: Int(result.destinationOffset))
+        let offset = formatter.string(from: date)
+        var detail = offset
+        if result.dayDifference != 0 {
+            formatter.setLocalizedDateFormatFromTemplate("yMMMd")
+            detail = formatter.string(from: date) + " · " + offset
+        }
+        return Self(expression: query, answer: result.answer, operation: caption, detail: detail)
+    }
+
     static func units(_ query: String, locale: Locale = .current) -> Self? {
         guard let result = convertUnits(input: query) else { return nil }
         let formatter = MeasurementFormatter()

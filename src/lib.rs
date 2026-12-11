@@ -1,5 +1,6 @@
 mod calculator;
 mod clipboard_import;
+mod time_zones;
 pub use clipboard_import::{RaycastClipBatch, RaycastClipItem, RaycastClipRow, RaycastExportError};
 mod catalog;
 mod file_search;

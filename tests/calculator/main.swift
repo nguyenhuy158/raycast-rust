@@ -49,6 +49,13 @@ precondition(board.string(forType: .string) == "168")
 precondition(CalculatorAnswer.units("10ft in m", locale: Locale(identifier: "en_US"))!.copy(to: board))
 precondition(board.string(forType: .string) == "3.048 m")
 precondition(CalculatorAnswer.units("10ft in m", locale: Locale(identifier: "vi_VN"))!.answer == "3,048 m")
+let winter = ISO8601DateFormatter().date(from: "2026-12-11T12:00:00Z")!
+let utc = TimeZone(identifier: "UTC")!
+let london = CalculatorAnswer.timeZone("5pm ldn in sf", now: winter, local: utc, locale: Locale(identifier: "en_US"))!
+precondition(london.answer == "09:00" && london.detail.contains("8"))
+precondition(london.copy(to: board) && board.string(forType: .string) == "09:00")
+let tomorrow = CalculatorAnswer.timeZone("11pm ldn in tokyo", now: winter, local: utc, locale: Locale(identifier: "en_US"))!
+precondition(tomorrow.answer == "08:00" && tomorrow.detail.contains("Dec 12"))
 RatesFixture.offline = true
 let reopened = CurrencyCalculator(defaults: prefs, session: session)
 precondition(reopened.evaluate(query) {}.answer?.answer == result.answer && RatesFixture.requests == 1)
