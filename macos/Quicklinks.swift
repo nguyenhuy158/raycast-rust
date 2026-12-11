@@ -5,11 +5,14 @@ struct Quicklink: Codable, Equatable {
         case legacy(String, String, URL?)
         case unique(UUID)
     }
-    private enum CodingKeys: String, CodingKey { case name, target, application, iconName, openWith, identity }
+    private enum CodingKeys: String, CodingKey { case name, target, application, iconName, openWith, identity, tags }
     static let placeholder = "{query}"
     static let pinsKey = "quicklinkLibraryPins"
     static let pinTitle = "Pin Quicklink"
     static let unpinTitle = "Unpin Quicklink"
+    static let allTags = "All Tags"
+    static let tagFilterLabel = "Filter Quicklinks by tag"
+    static let tagHint = "Tags (optional, separated by commas)"
     static let searchTitle = "Search Quicklinks"
     static let copyNameTitle = "Copy Name"
     static let copyLinkTitle = "Copy Link"
@@ -21,15 +24,28 @@ struct Quicklink: Codable, Equatable {
     var application: URL?
     var iconName: String? = nil
     var openWith: String? = nil
+    var tags: [String]? = nil
     var identity: Identity? = nil
     var savedIndex: Int? = nil
 
     var commandIdentity: Identity { identity ?? .legacy(name, target, application) }
     var openerText: String { openWith ?? application?.path ?? "" }
 
-    static func matching(_ query: String, in links: [Self]) -> [Self] {
+    static func normalizedTags(_ values: [String]) -> [String] {
+        var seen = Set<String>()
+        return values.compactMap { input in
+            let tag = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !tag.isEmpty, seen.insert(tag.lowercased()).inserted else { return nil }
+            return tag
+        }
+    }
+
+    static func matching(_ query: String, in links: [Self], tag: String? = nil) -> [Self] {
         let name = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty ? links : links.filter { $0.name.localizedCaseInsensitiveContains(name) }
+        return links.filter { link in
+            (name.isEmpty || link.name.localizedCaseInsensitiveContains(name)) &&
+                (tag.map { wanted in link.tags?.contains { $0.caseInsensitiveCompare(wanted) == .orderedSame } == true } ?? true)
+        }
     }
 
     func destination(query: String) -> URL? {
@@ -60,7 +76,8 @@ struct Quicklink: Codable, Equatable {
         alert.addButton(withTitle: action)
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = fields.first
-        return alert.runModal() == .alertFirstButtonReturn
+        guard alert.runModal() == .alertFirstButtonReturn else { return false }
+        return alert.window.makeFirstResponder(nil)
     }
 
     static func input(_ hint: String) -> NSTextField {
@@ -74,6 +91,7 @@ struct Quicklink: Codable, Equatable {
 struct QuicklinkCache {
     private var previousData: Data?
     private var links: [Quicklink] = []
+    private(set) var tags: [String] = []
 
     mutating func load(_ data: Data?) throws -> [Quicklink] {
         if data != previousData {
@@ -83,6 +101,7 @@ struct QuicklinkCache {
             } else {
                 links = []
             }
+            tags = Quicklink.normalizedTags(links.flatMap { $0.tags ?? [] }).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
             previousData = data
         }
         return links
@@ -128,7 +147,7 @@ enum QuicklinkChange {
         }
     }
 
-    func apply(name: String, target: String, opener: String, to links: inout [Quicklink]) throws {
+    func apply(name: String, target: String, opener: String, tags: [String]? = nil, to links: inout [Quicklink]) throws {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         var next = source ?? Quicklink(name: title, target: target, application: nil)
         if let source {
@@ -136,6 +155,10 @@ enum QuicklinkChange {
         }
         next.name = title
         next.target = target
+        if let tags {
+            let clean = Quicklink.normalizedTags(tags)
+            next.tags = clean.isEmpty ? nil : clean
+        }
         guard !title.isEmpty, let url = next.destination(query: Quicklink.templateValidationArgument),
               !url.isFileURL || source?.target == target || FileManager.default.fileExists(atPath: url.path) else { throw Failure.invalid }
         if next.openerText != opener {

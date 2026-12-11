@@ -47,3 +47,29 @@ for invalid in [
     do { _ = try QuicklinkTransfer.decode(Data(invalid.utf8)); fatalError("Accepted invalid input") } catch {}
 }
 print("Raycast schema, file paths, opener, icon, argument encoding/reuse, conflicts, full validation and idempotent round trip passed")
+let taggedInput = #"[{"name":"Guide","link":"https://example.org/guide","tags":[" Project A ","project a","Work",""]}]"#
+let tagged = try QuicklinkTransfer.decode(Data(taggedInput.utf8))
+precondition(tagged.first?.tags == ["Project A", "Work"] && records[0].tags == nil)
+try QuicklinkTransfer.export(tagged, to: file)
+let taggedAgain = try QuicklinkTransfer.decode(Data(contentsOf: file))
+precondition(taggedAgain == tagged && QuicklinkTransfer.merge(taggedAgain, existing: tagged, builtIns: []).duplicates == 1)
+do {
+    _ = try QuicklinkTransfer.decode(Data(#"[{"name":"Guide","link":"https://example.org/guide","tags":4}]"#.utf8))
+    fatalError("Accepted invalid tag data")
+} catch {}
+let data = try PropertyListEncoder().encode(tagged)
+var cache = QuicklinkCache()
+var saved = try cache.load(data)
+precondition(cache.tags == ["Project A", "Work"])
+let sourceLink = saved[0]
+try QuicklinkChange.duplicate(sourceLink).apply(name: "Copy", target: sourceLink.target, opener: "", to: &saved)
+precondition(saved[1].tags == sourceLink.tags)
+try QuicklinkChange.edit(sourceLink).apply(name: "Edited Guide", target: sourceLink.target, opener: "", tags: ["Home"], to: &saved)
+precondition(Quicklink.matching("guide", in: saved, tag: "HOME").map(\.name) == ["Edited Guide"])
+precondition(Quicklink.matching("guide", in: saved, tag: "Work").isEmpty)
+try QuicklinkChange.edit(saved[0]).apply(name: "Edited Guide", target: sourceLink.target, opener: "", tags: [], to: &saved)
+precondition(saved[0].tags == nil)
+
+var reordered = tagged[0]
+reordered.tags = ["work", "PROJECT A"]
+precondition(QuicklinkTransfer.merge([reordered], existing: tagged, builtIns: []).duplicates == 1)

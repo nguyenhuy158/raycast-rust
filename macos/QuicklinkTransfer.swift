@@ -8,7 +8,7 @@ enum QuicklinkTransfer: String, CaseIterable {
     static let category = "Quicklinks"
 
     private struct Record: Codable, Equatable {
-        private enum CodingKeys: String, CodingKey { case name, link, iconName, openWith }
+        private enum CodingKeys: String, CodingKey { case name, link, iconName, openWith, tags }
 
         private struct Field: CodingKey {
             let stringValue: String
@@ -21,6 +21,7 @@ enum QuicklinkTransfer: String, CaseIterable {
         let link: String
         let iconName: String?
         let openWith: String?
+        let tags: [String]?
 
         init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: Field.self)
@@ -33,17 +34,25 @@ enum QuicklinkTransfer: String, CaseIterable {
             link = try values.decode(String.self, forKey: .link)
             iconName = try values.decodeIfPresent(String.self, forKey: .iconName)
             openWith = try values.decodeIfPresent(String.self, forKey: .openWith)
+            let clean = Quicklink.normalizedTags(try values.decodeIfPresent([String].self, forKey: .tags) ?? [])
+            tags = clean.isEmpty ? nil : clean
         }
 
         init(_ entry: Quicklink) {
             name = entry.name
             link = entry.target.hasPrefix("/") || entry.target.hasPrefix("~/") ? entry.target
                 : entry.target.replacingOccurrences(of: Quicklink.placeholder, with: QuicklinkTransfer.raycastQuery)
+            tags = entry.tags
             iconName = entry.iconName
             openWith = entry.openWith ?? entry.application?.deletingPathExtension().lastPathComponent
         }
 
-        var entry: Quicklink { Quicklink(name: name, target: link, application: nil, iconName: iconName, openWith: openWith) }
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.name == rhs.name && lhs.link == rhs.link && lhs.iconName == rhs.iconName &&
+                lhs.openWith == rhs.openWith && Set((lhs.tags ?? []).map { $0.lowercased() }) == Set((rhs.tags ?? []).map { $0.lowercased() })
+        }
+
+        var entry: Quicklink { Quicklink(name: name, target: link, application: nil, iconName: iconName, openWith: openWith, tags: tags) }
     }
 
     struct Merge {
