@@ -13,6 +13,27 @@ final class FocusStore {
         }
     }
 
+    private struct HiddenApplication: Codable, Equatable {
+        let pid: pid_t
+        let bundle: String
+        let startSeconds: UInt64
+        let startMicroseconds: UInt64
+
+        init?(_ app: NSRunningApplication) {
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout.size(ofValue: info))
+            guard let bundle = app.bundleIdentifier,
+                  proc_pidinfo(app.processIdentifier, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+            self.pid = app.processIdentifier
+            self.bundle = bundle
+            self.startSeconds = info.pbi_start_tvsec
+            self.startMicroseconds = info.pbi_start_tvusec
+        }
+    }
+
+    static let restoreTitle = "Restore apps hidden by Focus when the session ends"
+    private static let restoreKey = "focusRestoreHiddenApps"
+    private static let hiddenKey = "focusHiddenProcesses"
     private static let snoozeKey = "focusSnoozeMinutes"
     private static let exemptionsKey = "focusSnoozeDeadlines"
     private static let secondsPerMinute: Int64 = 60
@@ -112,8 +133,41 @@ final class FocusStore {
         if defaults.bool(forKey: Self.sleepKey) { pause(false) }
     }
 
+    var restoresHiddenApps: Bool {
+        get { defaults.bool(forKey: Self.restoreKey) }
+        set { defaults.set(newValue, forKey: Self.restoreKey) }
+    }
+
+    private var hiddenApplications: [HiddenApplication] {
+        guard let data = defaults.data(forKey: Self.hiddenKey) else { return [] }
+        return (try? PropertyListDecoder().decode([HiddenApplication].self, from: data)) ?? []
+    }
+
+    func didHide(_ app: NSRunningApplication) {
+        guard let process = HiddenApplication(app) else { return }
+        var hidden = hiddenApplications
+        guard !hidden.contains(process) else { return }
+        hidden.append(process)
+        if let data = try? PropertyListEncoder().encode(hidden) { defaults.set(data, forKey: Self.hiddenKey) }
+    }
+
+    func didUnhide(_ app: NSRunningApplication) {
+        guard !app.isHidden, defaults.object(forKey: Self.hiddenKey) != nil,
+              let process = HiddenApplication(app) else { return }
+        var hidden = hiddenApplications
+        guard let index = hidden.firstIndex(of: process) else { return }
+        hidden.remove(at: index)
+        if let data = try? PropertyListEncoder().encode(hidden) { defaults.set(data, forKey: Self.hiddenKey) }
+    }
+
     func complete() {
-        for key in [Self.key, Self.targetsKey, Self.sleepKey, Self.menuKey, Self.exemptionsKey] { defaults.removeObject(forKey: key) }
+        let hidden = restoresHiddenApps ? hiddenApplications : []
+        for key in [Self.hiddenKey, Self.key, Self.targetsKey, Self.sleepKey, Self.menuKey, Self.exemptionsKey] { defaults.removeObject(forKey: key) }
+        for process in hidden {
+            guard let app = NSRunningApplication(processIdentifier: process.pid), app.isHidden,
+                  HiddenApplication(app) == process else { continue }
+            app.unhide()
+        }
     }
 }
 
@@ -134,6 +188,7 @@ final class FocusPanel: NSObject, NSWindowDelegate {
     private let applications = NSTextField()
     private let websites = NSTextField()
     private let pauseButton = NSButton()
+    private var requestedHides: [NSRunningApplication: (id: UUID, target: FocusTargets.Rule)] = [:]
     private var lastBlocked: (target: FocusTargets.Rule, application: NSRunningApplication?)?
     private let blockedTitle = NSTextField(labelWithString: "")
     private var monitor: Timer?
@@ -194,6 +249,8 @@ final class FocusPanel: NSObject, NSWindowDelegate {
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(self, selector: #selector(sleep), name: NSWorkspace.willSleepNotification, object: nil)
         center.addObserver(self, selector: #selector(wake), name: NSWorkspace.didWakeNotification, object: nil)
+        center.addObserver(self, selector: #selector(didHide), name: NSWorkspace.didHideApplicationNotification, object: nil)
+        center.addObserver(self, selector: #selector(didUnhide), name: NSWorkspace.didUnhideApplicationNotification, object: nil)
         center.addObserver(self, selector: #selector(enforce), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         panel.center()
         store.wake()
@@ -330,6 +387,10 @@ final class FocusPanel: NSObject, NSWindowDelegate {
         }
     }
 
+    @objc private func didUnhide(_ notification: Notification) {
+        if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication { store.didUnhide(app) }
+    }
+
     @objc private func enforce() {
         guard let session = store.current else { return }
         guard !session.paused, let app = NSWorkspace.shared.frontmostApplication, app != .current,
@@ -348,7 +409,28 @@ final class FocusPanel: NSObject, NSWindowDelegate {
             return host
         }
         guard let target else { return }
-        guard NSWorkspace.shared.frontmostApplication == app, app.hide() else { return }
+        guard NSWorkspace.shared.frontmostApplication == app, !app.isHidden, requestedHides[app] == nil else { return }
+        let request = UUID()
+        requestedHides[app] = (request, target)
+        _ = app.hide()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.tick) { [weak self] in
+            guard let self, self.requestedHides[app]?.id == request else { return }
+            self.finishHide(app)
+            self.requestedHides.removeValue(forKey: app)
+        }
+    }
+
+    @objc private func didHide(_ notification: Notification) {
+        if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication { finishHide(app) }
+    }
+
+    private func finishHide(_ app: NSRunningApplication) {
+        guard !app.isTerminated, app.isHidden, let target = requestedHides.removeValue(forKey: app)?.target else { return }
+        guard let session = store.current else {
+            if store.restoresHiddenApps { app.unhide() }
+            return
+        }
+        store.didHide(app)
         lastBlocked = (target, app)
         blockedTitle.stringValue = "Blocked during this session: " + target.label
         if store.inMenuBar { syncMenu(session) }

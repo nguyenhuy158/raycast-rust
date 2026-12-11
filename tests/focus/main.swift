@@ -5,6 +5,9 @@ let defaults = UserDefaults(suiteName: suite)!
 defer { defaults.removePersistentDomain(forName: suite) }
 var clock: Int64 = 100
 let store = FocusStore(defaults: defaults) { clock }
+precondition(!store.restoresHiddenApps)
+store.restoresHiddenApps = true
+precondition(FocusStore(defaults: defaults).restoresHiddenApps)
 precondition(store.start(goal: "Write a report", minutes: 5))
 precondition(!store.start(goal: "Replace report", minutes: 10))
 clock += 60
