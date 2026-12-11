@@ -10,10 +10,15 @@ struct Snippet: Codable, Equatable {
     static let dateExample = #"{date format="yyyyMMdd"}_"#
     static let maxKeywordUnits = 64
     private enum Token: String { case date, time, datetime, day, uuid }
-    private enum Field: String { case token, options, format, offset }
+    private enum Field: String { case token, options, format, offset, locale }
     private static let offsetPart = #"[+-][0-9]+[mhdMy]"#
     private static let offsetValue = #"(?:\#(offsetPart)|"\#(offsetPart)(?: +\#(offsetPart))*")"#
-    private static let attribute = #"format="(?<format>[^"\r\n]+)"|offset=(?<offset>\#(offsetValue))"#
+    private static let localeAttribute = #"locale="(?<locale>[a-zA-Z0-9-]+)""#
+    private static let unicodeExtension = "-u-"
+    private static let languageTag = try! NSRegularExpression(pattern: #"^[a-z]{2,3}(?:-[a-z]{4})?(?:-[a-z]{2}|-[0-9]{3})?$"#)
+    private static let unicodeOptions = try! NSRegularExpression(pattern: #"^(?:[a-z0-9]{3,8}(?:-|$))*(?:[a-z0-9][a-z](?:-[a-z0-9]{3,8})*(?:-|$))*$"#)
+    private static let systemLocales = Set(Locale.availableIdentifiers.map { $0.replacingOccurrences(of: "_", with: "-").lowercased() })
+    private static let attribute = #"format="(?<format>[^"\r\n]+)"|offset=(?<offset>\#(offsetValue))|\#(localeAttribute)"#
     private static let tokenPattern = try! NSRegularExpression(pattern: #"\{(?<token>date|time|datetime|day|uuid)(?<options>(?: +(?:\#(attribute)))*)\}"#)
     private static let attributePattern = try! NSRegularExpression(pattern: attribute)
     private static let fixedLocale = Locale(identifier: "en_US_POSIX")
@@ -39,6 +44,23 @@ struct Snippet: Codable, Equatable {
         return result as String
     }
 
+    private static func supportedLocale(_ identifier: String) -> Locale? {
+        let parts = identifier.lowercased().components(separatedBy: unicodeExtension)
+        guard let base = parts.first else { return nil }
+        if !systemLocales.contains(base) {
+            guard #available(macOS 13, *),
+                  languageTag.firstMatch(in: base, range: NSRange(base.startIndex..., in: base)) != nil,
+                  systemLocales.contains(Locale.Language(identifier: base).minimalIdentifier.lowercased()) else { return nil }
+        }
+        if parts.count > 1 {
+            let options = parts[1]
+            let range = NSRange(options.startIndex..., in: options)
+            guard parts.count == 2, !options.isEmpty, !options.hasSuffix("-"),
+                  unicodeOptions.firstMatch(in: options, range: range) != nil else { return nil }
+        }
+        return Locale(identifier: identifier)
+    }
+
     private static func value(_ token: Token, attributes: String, date: Date, zone: TimeZone) -> String? {
         if token == .uuid { return attributes.isEmpty ? UUID().uuidString : nil }
         var calendar = Calendar.current
@@ -46,10 +68,15 @@ struct Snippet: Codable, Equatable {
         let source = attributes as NSString
         var format: String?
         var offset: String?
+        var locale: Locale?
         for part in attributePattern.matches(in: attributes, range: NSRange(location: 0, length: source.length)) {
             if part.range(withName: Field.format.rawValue).location != NSNotFound {
-                guard format == nil else { return nil }
+                guard format == nil, locale == nil else { return nil }
                 format = source.substring(with: part.range(withName: Field.format.rawValue))
+            } else if part.range(withName: Field.locale.rawValue).location != NSNotFound {
+                guard locale == nil, format == nil,
+                      let supported = supportedLocale(source.substring(with: part.range(withName: Field.locale.rawValue))) else { return nil }
+                locale = supported
             } else {
                 guard offset == nil else { return nil }
                 offset = source.substring(with: part.range(withName: Field.offset.rawValue)).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
@@ -66,6 +93,7 @@ struct Snippet: Codable, Equatable {
             formatter.locale = fixedLocale
             formatter.dateFormat = format
         } else {
+            if let locale { formatter.locale = locale }
             switch token {
             case .date: formatter.dateStyle = .medium
             case .time: formatter.timeStyle = .short

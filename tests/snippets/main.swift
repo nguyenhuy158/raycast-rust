@@ -83,3 +83,21 @@ try SnippetLibrary.export([], to: json)
 let empty = try previewSnippetFile(path: json.path, existing: [])
 precondition(empty.additions.isEmpty)
 print("Snippet export JSON fields, multiline content, literal placeholders and empty round trip passed")
+
+precondition(expanded(#"{day locale="fr-FR" offset=+1d}"#) == "dimanche")
+precondition(expanded(#"{time locale="en-US-u-hc-h23"}"#) == "12:30")
+precondition(expanded(#"{time locale="en-US-u-hc-h23" offset=+1h}"#) == "13:30")
+if #available(macOS 13, *) { precondition(expanded(#"{day locale="en-Latn-US"}"#) == "Saturday") }
+let french = DateFormatter()
+french.locale = Locale(identifier: "fr-FR")
+french.timeZone = pacific
+french.dateStyle = .medium
+precondition(expanded(#"{date locale="fr-FR"}"#) == french.string(from: spring))
+french.timeStyle = .short
+precondition(expanded(#"{datetime locale="fr-FR"}"#) == french.string(from: spring))
+for template in [#"{date locale="en_US"}"#, #"{day locale="zz-XX"}"#, #"{time locale="en-US-u-"}"#,
+                 #"{date format="MMMM" locale="fr-FR"}"#, #"{date locale="fr-FR" format="MMMM"}"#,
+                 #"{day locale="fr" locale="en"}"#, #"{uuid locale="en"}"#] {
+    precondition(expanded(template) == template)
+}
+print("Snippet locale overrides, Unicode hour cycle, offsets and rejected combinations passed")
