@@ -966,6 +966,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
     }
 
+    private static let numberedResultKeys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
+
     private func navigateResults(_ direction: Int, modifiers: NSEvent.ModifierFlags) {
         let row = table.selectedRow
         guard matches.indices.contains(row) else { return }
@@ -1022,6 +1024,16 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 return true
             }
             return false
+        }
+        if isRoot, panel.attachedSheet == nil, let event = NSApp.currentEvent,
+           event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           let offset = Self.numberedResultKeys.firstIndex(of: key) {
+            let rows = matches.indices.lazy.filter { self.tableView(self.table, shouldSelectRow: $0) }
+            if !event.isARepeat, let row = rows.dropFirst(offset).first {
+                select(row)
+                openSelection()
+            }
+            return true
         }
         if browsingFiles, case .file = selectedResult {
             let modifiers = NSApp.currentEvent?.modifierFlags ?? []
