@@ -1,4 +1,56 @@
-use std::path::Path;
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+const IGNORE_FILES: [&str; 4] = [".git/info/exclude", ".gitignore", ".ignore", ".rayignore"];
+
+#[uniffi::export]
+pub fn allowed_file_indices(paths: Vec<String>, scopes: Vec<String>) -> Vec<u64> {
+    let mut rules = HashMap::<PathBuf, Gitignore>::new();
+    let scopes: Vec<_> = scopes.iter().map(Path::new).collect();
+    paths
+        .iter()
+        .enumerate()
+        .filter_map(|(index, value)| {
+            let path = Path::new(value);
+            let scope = scopes
+                .iter()
+                .filter(|scope| path.starts_with(scope))
+                .min_by_key(|scope| scope.components().count())?;
+            let mut ancestors = Vec::new();
+            let mut current = scope.to_path_buf();
+            for part in path.strip_prefix(scope).ok()?.components() {
+                let matcher = rules.entry(current.clone()).or_insert_with(|| {
+                    let mut builder = GitignoreBuilder::new(&current);
+                    for name in IGNORE_FILES {
+                        let source = current.join(name);
+                        if source.is_file() {
+                            builder.add(source);
+                        }
+                    }
+                    builder.build().unwrap_or_else(|_| Gitignore::empty())
+                });
+                if !matcher.is_empty() {
+                    ancestors.push(current.clone());
+                }
+                current.push(part);
+                let is_directory = !ancestors.is_empty() && (current != path || path.is_dir());
+                if ancestors
+                    .iter()
+                    .rev()
+                    .find_map(|dir| {
+                        let matched = rules[dir].matched(&current, is_directory);
+                        (!matched.is_none()).then(|| matched.is_ignore())
+                    })
+                    .unwrap_or(false)
+                {
+                    return None;
+                }
+            }
+            Some(index as u64)
+        })
+        .collect()
+}
 
 const RESULT_LIMIT: usize = 100;
 

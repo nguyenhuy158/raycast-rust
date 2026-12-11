@@ -5,6 +5,7 @@ final class FileSearchScopeSettings: NSObject {
     static let width: CGFloat = 400
     let search: FileSearch
     private let content = FileContentSearchSettings()
+    private let ignoreFiles = NSButton(checkboxWithTitle: "Use Ignore Files", target: nil, action: nil)
     private let folders = NSPopUpButton()
     private let remove = NSButton()
     private var draft = [URL]()
@@ -26,11 +27,12 @@ final class FileSearchScopeSettings: NSObject {
         let reset = NSButton(title: "Restore Defaults", target: self, action: #selector(restoreDefaults))
         folders.setAccessibilityLabel("Search folders")
         let buttons = NSStackView(views: [add, remove, reset])
-        let stack = NSStackView(views: [folders, buttons, content])
+        let stack = NSStackView(views: [folders, buttons, content, ignoreFiles])
         stack.orientation = .vertical
         stack.alignment = .leading
         folders.widthAnchor.constraint(equalToConstant: Self.width).isActive = true
         content.enabled = search.contentSearchEnabled
+        ignoreFiles.state = search.usesIgnoreFiles ? .on : .off
         draft = search.scopes
         update()
         stack.frame.size = stack.fittingSize
@@ -41,6 +43,7 @@ final class FileSearchScopeSettings: NSObject {
             if response == .alertFirstButtonReturn {
                 if self.draft == self.search.defaultScopes { self.search.resetScopes() } else { self.search.setScopes(self.draft) }
                 self.search.contentSearchEnabled = self.content.enabled
+                self.search.usesIgnoreFiles = self.ignoreFiles.state == .on
                 changed()
             }
             self.sheet = nil
@@ -80,6 +83,7 @@ final class FileSearchScopeSettings: NSObject {
     }
 
     @objc private func restoreDefaults() {
+        ignoreFiles.state = .on
         content.enabled = false
         draft = search.defaultScopes
         update()
