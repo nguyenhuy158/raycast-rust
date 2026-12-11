@@ -5,10 +5,12 @@ enum SystemCommand: String, CaseIterable {
     case louder = "Turn Volume Up", quieter = "Turn Volume Down", mute = "Toggle Mute"
     case silent = "Set Volume to 0%", low = "Set Volume to 25%", half = "Set Volume to 50%"
     case high = "Set Volume to 75%", full = "Set Volume to 100%"
+    case setVolume = "Set Volume"
     case appearance = "Toggle System Appearance"
 
     static let category = "System"
     static let volumeSteps: Float = 16
+    private static let maximumPercent = 100
     private static let quarter: Float = 0.25
     private static let midpoint: Float = 0.5
 
@@ -21,9 +23,32 @@ enum SystemCommand: String, CaseIterable {
         }
     }
 
-    func run(output: () throws -> SystemOutput = { try DeviceOutput() },
+    static func volumePrompt() -> (NSAlert, NSTextField) {
+        let alert = NSAlert()
+        alert.messageText = Self.setVolume.rawValue
+        alert.informativeText = "Enter an output volume from 0 to 100 percent."
+        let input = NSTextField(string: "")
+        input.placeholderString = "Volume (%)"
+        input.setAccessibilityLabel("Volume percentage")
+        input.sizeToFit()
+        alert.accessoryView = input
+        alert.window.initialFirstResponder = input
+        alert.addButton(withTitle: "Set")
+        alert.addButton(withTitle: "Cancel")
+        return (alert, input)
+    }
+
+    func run(percentage: String? = nil, output: () throws -> SystemOutput = { try DeviceOutput() },
              appearanceAction: () throws -> Void = SystemAppearance.toggle) throws {
         if self == .appearance { try appearanceAction(); return }
+        if self == .setVolume {
+            guard let text = percentage?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  let percent = Int(text), (0...Self.maximumPercent).contains(percent) else {
+                throw SystemControlError.invalidPercentage
+            }
+            try output().setVolume(Float(percent) / Float(Self.maximumPercent))
+            return
+        }
         let device = try output()
         switch self {
         case .louder: try device.setVolume(min(1, try device.volume() + 1 / Self.volumeSteps))
@@ -34,7 +59,7 @@ enum SystemCommand: String, CaseIterable {
         case .half: try device.setVolume(Self.midpoint)
         case .high: try device.setVolume(1 - Self.quarter)
         case .full: try device.setVolume(1)
-        case .appearance: break
+        case .setVolume, .appearance: break
         }
     }
 }
@@ -47,10 +72,11 @@ protocol SystemOutput {
 }
 
 private enum SystemControlError: LocalizedError {
-    case noOutput, unsupported, appearance(String)
+    case noOutput, unsupported, invalidPercentage, appearance(String)
 
     var errorDescription: String? {
         switch self {
+        case .invalidPercentage: return "Enter a whole number from 0 to 100."
         case .noOutput: return "No active sound output device."
         case .unsupported: return "This sound output does not support this control."
         case .appearance(let message): return message

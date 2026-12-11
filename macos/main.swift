@@ -1186,6 +1186,21 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
     }
 
+    private func runSystemCommand(_ command: SystemCommand, percentage: String? = nil) {
+        runningSystemCommand = true
+        Self.systemQueue.async {
+            let result = Result { try command.run(percentage: percentage) }
+            DispatchQueue.main.async {
+                self.runningSystemCommand = false
+                guard case .systemCommand(command) = self.selectedResult else { return }
+                switch result {
+                case .success: self.dismiss()
+                case let .failure(error): self.footer.stringValue = error.localizedDescription; self.footer.toolTip = error.localizedDescription
+                }
+            }
+        }
+    }
+
     @objc private func editAlias() {
         guard let id = selectedResult.flatMap(favoriteID) else { return }
         let alert = NSAlert()
@@ -1916,18 +1931,15 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 footer.stringValue = "A system command is running…"
                 return
             }
-            runningSystemCommand = true
-            Self.systemQueue.async {
-                let result = Result { try command.run() }
-                DispatchQueue.main.async {
-                    self.runningSystemCommand = false
-                    guard case .systemCommand(command) = self.selectedResult else { return }
-                    switch result {
-                    case .success: self.dismiss()
-                    case let .failure(error): self.footer.stringValue = error.localizedDescription; self.footer.toolTip = error.localizedDescription
+            if command == .setVolume {
+                let (alert, input) = SystemCommand.volumePrompt()
+                input.frame.size.width = Layout.size.width / 2
+                alert.beginSheetModal(for: panel) { [weak self] response in
+                    if response == .alertFirstButtonReturn {
+                        self?.runSystemCommand(command, percentage: input.stringValue)
                     }
                 }
-            }
+            } else { runSystemCommand(command) }
             return
         }
         if case let .windowCommand(command) = selectedResult {
