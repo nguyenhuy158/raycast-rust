@@ -61,10 +61,18 @@ private enum NoteEmphasis: String {
 
 private final class NotePanel: NSPanel {
     static let pinKey = "p"
+    private static let findKey = "f"
     var togglePin: (() -> Void)?
     var openPinned: ((Int) -> Bool)?
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == Self.findKey,
+           let editor = (contentView as? NSScrollView)?.documentView as? NoteEditor {
+            let action = NSMenuItem()
+            action.tag = NSTextFinder.Action.showFindInterface.rawValue
+            editor.performTextFinderAction(action)
+            return true
+        }
         if modifiers == .command, let editor = firstResponder as? NoteEditor,
            let key = event.charactersIgnoringModifiers?.lowercased(), let emphasis = NoteEmphasis(rawValue: key) {
             emphasis.toggle(in: editor)
@@ -156,6 +164,7 @@ final class FloatingNote: NSObject, NSTextViewDelegate, NSTextStorageDelegate, N
                 return true
             } catch { NSApp.presentError(error); return false }
         }
+        editor.usesFindBar = true
         editor.allowsUndo = true
         editor.isVerticallyResizable = true
         editor.autoresizingMask = [.width]
