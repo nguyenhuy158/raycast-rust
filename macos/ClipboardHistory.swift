@@ -443,8 +443,10 @@ final class ClipboardHistory {
     private var latestDisplayDate = Date.distantPast
     private var chronologicalOrder = [Int]()
     private var displayOrder = [Int]()
+    private var filterKinds: [ClipboardKind]?
     private(set) var entries: [ClipboardEntry] {
         didSet {
+            filterKinds = nil
             updateDisplayOrder()
             updateImageIndex()
             scheduleExpiration()
@@ -513,9 +515,11 @@ final class ClipboardHistory {
     }
 
     func results(matching query: String, kind: ClipboardKind?) -> [ClipboardEntry] {
-        displayOrder.compactMap { index in
+        if kind != nil && filterKinds == nil { filterKinds = entries.map(\.kind) }
+        return displayOrder.compactMap { index in
+            if let kind, filterKinds?[index] != kind { return nil }
             let entry = entries[index]
-            return entry.matches(query, kind: kind, recognizedText: indexedText[entry.id] ?? "") ? entry : nil
+            return entry.matches(query, kind: nil, recognizedText: indexedText[entry.id] ?? "") ? entry : nil
         }
     }
 
