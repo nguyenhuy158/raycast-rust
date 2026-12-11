@@ -1,11 +1,75 @@
 import AppKit
 
+private enum NoteEmphasis: String {
+    case bold = "b"
+    case italic = "i"
+
+    var markers: [String] { self == .bold ? ["**", "__"] : ["_", "*"] }
+
+    func toggle(in editor: NSTextView) {
+        guard let storage = editor.textStorage else { return }
+        let source = storage.string as NSString
+        let selection = editor.selectedRange()
+        let end = NSMaxRange(selection)
+        for marker in markers {
+            let width = marker.utf16.count
+            guard selection.location >= width, end + width <= source.length,
+                  source.substring(with: NSRange(location: selection.location - width, length: width)) == marker,
+                  source.substring(with: NSRange(location: end, length: width)) == marker else { continue }
+            if width == 1, selection.location > width, end + width < source.length,
+               source.substring(with: NSRange(location: selection.location - width - 1, length: 1)) == marker,
+               source.substring(with: NSRange(location: end + width, length: 1)) == marker { continue }
+            let inner = storage.attributedSubstring(from: selection)
+            let wrapped = NSRange(location: selection.location - width, length: selection.length + width * 2)
+            editor.insertText(inner, replacementRange: wrapped)
+            editor.setSelectedRange(NSRange(location: wrapped.location, length: selection.length))
+            return
+        }
+        let marker = markers[0]
+        if selection.length == 0, end + marker.utf16.count <= source.length,
+           source.substring(from: end).hasPrefix(marker) {
+            editor.setSelectedRange(NSRange(location: end + marker.utf16.count, length: 0))
+            return
+        }
+        let wrapped = NSMutableAttributedString(string: marker)
+        wrapped.append(storage.attributedSubstring(from: selection))
+        wrapped.append(NSAttributedString(string: marker))
+        editor.insertText(wrapped, replacementRange: selection)
+        editor.setSelectedRange(NSRange(location: selection.location + marker.utf16.count, length: selection.length))
+    }
+
+    static func render(_ line: String, in storage: NSTextStorage, at offset: Int) {
+        guard line.contains("*") || line.contains("_"),
+              let parsed = try? AttributedString(markdown: line, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, appliesSourcePositionAttributes: true)) else { return }
+        let bytes = line.utf8
+        for run in parsed.runs {
+            guard let intent = run.inlinePresentationIntent, let position = run.markdownSourcePosition,
+                  intent.contains(.stronglyEmphasized) || intent.contains(.emphasized),
+                  let lower = bytes.index(bytes.startIndex, offsetBy: position.startColumn - 1, limitedBy: bytes.endIndex),
+                  let upper = bytes.index(bytes.startIndex, offsetBy: position.endColumn, limitedBy: bytes.endIndex),
+                  let start = String.Index(lower, within: line), let end = String.Index(upper, within: line) else { continue }
+            var range = NSRange(start..<end, in: line)
+            range.location += offset
+            guard range.length > 0, let base = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont else { continue }
+            var traits = NSFontManager.shared.traits(of: base)
+            if intent.contains(.stronglyEmphasized) { traits.insert(.boldFontMask) }
+            if intent.contains(.emphasized) { traits.insert(.italicFontMask) }
+            storage.addAttribute(.font, value: NSFontManager.shared.convert(base, toHaveTrait: traits), range: range)
+        }
+    }
+}
+
 private final class NotePanel: NSPanel {
     static let pinKey = "p"
     var togglePin: (() -> Void)?
     var openPinned: ((Int) -> Bool)?
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if modifiers == .command, let editor = firstResponder as? NoteEditor,
+           let key = event.charactersIgnoringModifiers?.lowercased(), let emphasis = NoteEmphasis(rawValue: key) {
+            emphasis.toggle(in: editor)
+            return true
+        }
         if modifiers == [.shift, .command], event.charactersIgnoringModifiers?.lowercased() == Self.pinKey,
            let togglePin { togglePin(); return true }
         if modifiers == .command,
@@ -192,6 +256,7 @@ final class FloatingNote: NSObject, NSTextViewDelegate, NSWindowDelegate {
                 paragraph.headIndent = Self.inset
                 storage.addAttribute(.paragraphStyle, value: paragraph, range: range)
             }
+            NoteEmphasis.render(line, in: storage, at: offset)
             offset = NSMaxRange(range)
         }
         storage.endEditing()
