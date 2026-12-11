@@ -122,6 +122,15 @@ struct ClipboardEntry: Codable, Equatable {
     var importedCreatedAt: String?
     var importedPinned: Bool?
     var isDurable: Bool { pinned || importedCreatedAt != nil }
+    private static let fractionalDate: ISO8601DateFormatter = {
+        let format = ISO8601DateFormatter()
+        format.formatOptions.insert(.withFractionalSeconds)
+        return format
+    }()
+    private static let date = ISO8601DateFormatter()
+    var recordedDate: Date? {
+        copiedAt ?? importedCreatedAt.flatMap { Self.fractionalDate.date(from: $0) ?? Self.date.date(from: $0) }
+    }
     var displayName: String { customName ?? label }
     private static let emailPattern = #"^[^@\s]+@[^@\s]+\.[^@\s]+$"#
     private static let colorPattern = #"^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"#

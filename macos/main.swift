@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 private enum Layout {
     static let size = NSSize(width: 750, height: 474)
+    static let clipboardListFraction: CGFloat = 0.38
     static let inset: CGFloat = 16
     static let row: CGFloat = 40
     static let searchHeight: CGFloat = 56
@@ -202,6 +203,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private var browsingEmoji = false
     private var browsingHistory = false
     private let clipboardTypes = NSPopUpButton()
+    private let clipboardDetail = ClipboardDetail()
+    private let clipboardDivider = NSBox()
+    private var clipboardListWidth: NSLayoutConstraint?
+    private var clipboardSearchWidth: NSLayoutConstraint?
     private static let systemQueue = DispatchQueue(label: "raycast.system-commands", qos: .userInitiated)
     private var runningSystemCommand = false
     private let windowManager = WindowManager()
@@ -334,11 +339,12 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         separator.boxType = .separator
         separator.widthAnchor.constraint(equalToConstant: 1).isActive = true
         separator.heightAnchor.constraint(equalToConstant: Layout.inset).isActive = true
-        let controls = NSStackView(views: [clipboardTypes, openButton, separator, actions])
+        clipboardDivider.boxType = .separator
+        let controls = NSStackView(views: [openButton, separator, actions])
         controls.spacing = Layout.inset / 4
         footer.font = .preferredFont(forTextStyle: .caption1)
         footer.textColor = .secondaryLabelColor
-        for view in [field, emojiGrid.groups, scroll, emojiGrid, footer, topRule, bottomRule, section, controls] {
+        for view in [field, emojiGrid.groups, scroll, emojiGrid, footer, topRule, bottomRule, section, controls, clipboardDetail, clipboardDivider, clipboardTypes] {
             content.addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
         }
@@ -346,7 +352,23 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         fullWidth.priority = .defaultHigh
         fullWidth.isActive = true
         emojiSearchWidth = field.trailingAnchor.constraint(equalTo: emojiGrid.groups.leadingAnchor, constant: -Layout.inset)
+        let listTrailing = scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor)
+        listTrailing.priority = .defaultHigh
+        listTrailing.isActive = true
+        clipboardListWidth = scroll.widthAnchor.constraint(equalTo: content.widthAnchor, multiplier: Layout.clipboardListFraction)
+        clipboardSearchWidth = field.trailingAnchor.constraint(equalTo: clipboardTypes.leadingAnchor, constant: -Layout.inset)
         NSLayoutConstraint.activate([
+            clipboardTypes.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Layout.inset),
+            clipboardTypes.centerYAnchor.constraint(equalTo: field.centerYAnchor),
+            clipboardDetail.topAnchor.constraint(equalTo: topRule.bottomAnchor),
+            content.widthAnchor.constraint(equalToConstant: Layout.size.width),
+            clipboardDetail.widthAnchor.constraint(equalTo: content.widthAnchor, multiplier: 1 - Layout.clipboardListFraction),
+            clipboardDivider.leadingAnchor.constraint(equalTo: clipboardDetail.leadingAnchor),
+            clipboardDivider.topAnchor.constraint(equalTo: topRule.bottomAnchor),
+            clipboardDivider.bottomAnchor.constraint(equalTo: bottomRule.topAnchor),
+            clipboardDivider.widthAnchor.constraint(equalToConstant: 1),
+            clipboardDetail.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            clipboardDetail.bottomAnchor.constraint(equalTo: bottomRule.topAnchor),
             field.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Layout.inset),
             field.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -Layout.inset),
             emojiGrid.groups.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Layout.inset),
@@ -368,7 +390,6 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             controls.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Layout.inset / 2),
             controls.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -Layout.footerHeight),
             badge.leadingAnchor.constraint(equalTo: field.leadingAnchor),
             badge.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
@@ -482,6 +503,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         closeActions()
         let query = field.stringValue
         table.enclosingScrollView?.isHidden = browsingEmoji
+        clipboardDivider.isHidden = !browsingHistory
+        clipboardListWidth?.isActive = browsingHistory
+        clipboardSearchWidth?.isActive = browsingHistory
+        if !browsingHistory { clipboardDetail.show(nil) }
         emojiSearchWidth?.isActive = browsingEmoji
         emojiGrid.isHidden = !browsingEmoji
         emojiGrid.groups.isHidden = !browsingEmoji
@@ -709,6 +734,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private func updatePrimaryAction() {
         footer.toolTip = nil
+        if browsingHistory { clipboardDetail.show(selectedClip) }
         let title: String
         switch selectedResult {
         case .calculation: title = CalculatorAnswer.copyTitle
@@ -2276,10 +2302,14 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             icon = NSImage(systemSymbolName: "clipboard", accessibilityDescription: nil)
         case let .clip(entry):
             title = entry.displayName
-            type = entry.pinned ? "Pinned" : "Clipboard"
+            type = entry.pinned ? "Pinned" : ""
             if let image = entry.items.first?[NSPasteboard.PasteboardType.png.rawValue] ?? entry.items.first?[NSPasteboard.PasteboardType.tiff.rawValue] {
                 icon = NSImage(data: image)
-            } else { icon = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil) }
+            } else if entry.kind == .color, let color = NSColor(hexEncoded: entry.label) {
+                icon = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?.withSymbolConfiguration(.init(paletteColors: [color]))
+            } else {
+                icon = NSImage(systemSymbolName: entry.kind == .link ? "link" : "doc.on.clipboard", accessibilityDescription: nil)
+            }
         }
         let cell: NSTableCellView
         if let reused = tableView.makeView(withIdentifier: Layout.cellID, owner: self) as? NSTableCellView {
@@ -2289,6 +2319,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             cell.identifier = Layout.cellID
             let image = NSImageView()
             let label = NSTextField(labelWithString: "")
+            label.lineBreakMode = .byTruncatingTail
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             let kind = NSTextField(labelWithString: type)
             kind.identifier = Layout.cellID
             kind.textColor = .secondaryLabelColor
@@ -2304,7 +2336,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 image.widthAnchor.constraint(equalToConstant: Layout.icon.width),
                 image.heightAnchor.constraint(equalToConstant: Layout.icon.height),
                 label.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: Layout.inset / 2),
-                label.trailingAnchor.constraint(lessThanOrEqualTo: kind.leadingAnchor),
+                label.trailingAnchor.constraint(lessThanOrEqualTo: kind.leadingAnchor, constant: -Layout.inset / 4),
                 kind.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -Layout.inset / 2),
                 kind.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
                 label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
