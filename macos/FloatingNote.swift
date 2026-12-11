@@ -75,6 +75,15 @@ private enum NoteEmphasis: String {
 private final class NotePanel: NSPanel {
     static let pinKey = "p"
     private static let findKey = "f"
+    var onMouseDown: (() -> Void)?
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown: onMouseDown?()
+        default: break
+        }
+        super.sendEvent(event)
+    }
+
     var togglePin: (() -> Void)?
     var openPinned: ((Int) -> Bool)?
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -116,6 +125,10 @@ final class FloatingNote: NSObject, NSTextViewDelegate, NSTextStorageDelegate, N
     private let panel = NotePanel(contentRect: NSRect(origin: .zero, size: size),
                                 styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
     let library: NoteLibrary
+    var onMouseDown: (() -> Void)? {
+        get { panel.onMouseDown }
+        set { panel.onMouseDown = newValue }
+    }
     var requestBrowse: (() -> Void)?
     private var opened: URL?
     private var editedCharacters: NSRange?

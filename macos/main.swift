@@ -203,6 +203,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private lazy var focus = FocusPanel(store: focusStore)
     private lazy var note: FloatingNote = {
         let note = FloatingNote()
+        note.onMouseDown = { [weak self] in self?.hideForOutsideClick() }
         note.requestBrowse = { [weak self] in self?.searchNotes() }
         return note
     }()
