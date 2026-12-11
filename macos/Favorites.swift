@@ -3,7 +3,7 @@ import Foundation
 enum FavoriteID: Hashable, Codable {
     case quicklinkTransfer(String), application(String), window(String), system(String), quicklink(String, String, URL?), savedQuicklink(UUID), snippet(UUID)
     case quickAI, settings, createNote, createDailyNote, searchNotes, sequence(String)
-    case createCalendarEvent, mySchedule, searchFiles, emojiPicker, clipboardHistory, searchQuicklinks, createQuicklink, createSnippet, importSnippets, exportSnippets, searchSnippets, focus, notes
+    case createCalendarEvent, mySchedule, searchFiles, searchMenuItems, emojiPicker, clipboardHistory, searchQuicklinks, createQuicklink, createSnippet, importSnippets, exportSnippets, searchSnippets, focus, notes
 }
 
 struct Favorites {
