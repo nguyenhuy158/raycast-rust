@@ -13,6 +13,9 @@ private enum Layout {
     static let searchHeight: CGFloat = 56
     static let footerHeight: CGFloat = 40
     static let icon = NSSize(width: 20, height: 20)
+    static let rootIcon = NSSize(width: 22, height: 22)
+    static let rootIconGap: CGFloat = 10
+    static let rootHeadingHeight: CGFloat = 34
     static let rootCellID = NSUserInterfaceItemIdentifier("rootApplication")
     static let cellID = NSUserInterfaceItemIdentifier("application")
 }
@@ -150,6 +153,23 @@ private enum SearchResult {
     case clip(ClipboardEntry)
 }
 
+private final class RootResultCell: NSTableCellView {
+    private static let dotSize: CGFloat = 3
+    private static let gap: CGFloat = 2
+    var isRunning = false {
+        didSet { if oldValue != isRunning { needsDisplay = true } }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard isRunning, let frame = imageView?.frame else { return }
+        let y = isFlipped ? frame.maxY + Self.gap : frame.minY - Self.gap - Self.dotSize
+        let dot = NSRect(x: frame.midX - Self.dotSize / 2, y: y, width: Self.dotSize, height: Self.dotSize)
+        NSColor.secondaryLabelColor.setFill()
+        NSBezierPath(ovalIn: dot).fill()
+    }
+}
+
 private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
     private let builtInLinks = searchLinks().map { Quicklink(name: $0.name, target: $0.template, application: nil) }
     private var favorites = Favorites()
@@ -235,6 +255,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private lazy var commandKeys = CommandHotkeys { [weak self] in self?.runCommandShortcut($0) }
     private lazy var launcherShortcut = GlobalShortcut { [weak self] in self?.launcherShortcutPressed() }
 
+    private var runningAppsObservation: NSKeyValueObservation?
+    private var runningAppPaths = Set<String>()
     private var outsideClickMonitor: Any?
     private var resumeAfterOutsideClick = false
 
@@ -254,6 +276,21 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         appMenu.addItem(withTitle: "Quit Raycast Rust", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         NSApp.mainMenu = menu
+        runningAppsObservation = NSWorkspace.shared.observe(\.runningApplications, options: [.initial, .new]) { [weak self] workspace, _ in
+            let paths = Set(workspace.runningApplications.compactMap { $0.bundleURL?.path })
+            DispatchQueue.main.async {
+                guard let self, paths != self.runningAppPaths else { return }
+                self.runningAppPaths = paths
+                guard self.panel.isVisible, self.isRoot else { return }
+                let visible = self.table.rows(in: self.table.visibleRect)
+                guard visible.location != NSNotFound else { return }
+                for row in visible.location..<NSMaxRange(visible) {
+                    if let cell = self.table.view(atColumn: 0, row: row, makeIfNecessary: false) as? RootResultCell {
+                        cell.isRunning = self.application(at: row).map { paths.contains($0.path) } ?? false
+                    }
+                }
+            }
+        }
         panel.title = "Raycast Rust"
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
@@ -2333,7 +2370,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        if row == 0, case .queryHeading = matches.first { return Layout.searchHeight - Layout.inset }
+        if row == 0, case .queryHeading = matches.first { return isRoot ? Layout.rootHeadingHeight : Layout.searchHeight - Layout.inset }
         if matches.indices.contains(row), case .calculation = matches[row] { return CalculatorAnswer.rowHeight }
         return Layout.row
     }
@@ -2349,6 +2386,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         let title: String
         let type: String
         let icon: NSImage?
+        var running = false
         switch matches[row] {
         case let .systemCommand(command):
             title = command.rawValue
@@ -2423,6 +2461,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             title = app.name
             type = "Application"
             icon = NSWorkspace.shared.icon(forFile: app.path)
+            running = runningAppPaths.contains(app.path)
         case let .quicklinkTransfer(command):
             title = command.rawValue
             type = "Command"
@@ -2514,10 +2553,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         if let reused = tableView.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView {
             cell = reused
         } else {
-            cell = NSTableCellView()
+            cell = isRoot ? RootResultCell() : NSTableCellView()
             cell.identifier = identifier
             let edge = isRoot ? Layout.inset : Layout.inset / 2
             let image = NSImageView()
+            let iconSize = isRoot ? Layout.rootIcon : Layout.icon
             let label = NSTextField(labelWithString: "")
             label.lineBreakMode = .byTruncatingTail
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -2533,9 +2573,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             NSLayoutConstraint.activate([
                 image.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: edge),
                 image.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                image.widthAnchor.constraint(equalToConstant: Layout.icon.width),
-                image.heightAnchor.constraint(equalToConstant: Layout.icon.height),
-                label.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: Layout.inset / 2),
+                image.widthAnchor.constraint(equalToConstant: iconSize.width),
+                image.heightAnchor.constraint(equalToConstant: iconSize.height),
+                label.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: isRoot ? Layout.rootIconGap : Layout.inset / 2),
                 label.trailingAnchor.constraint(lessThanOrEqualTo: kind.leadingAnchor, constant: -Layout.inset / 4),
                 kind.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -edge),
                 kind.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
@@ -2571,6 +2611,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             detail = assigned.shortcut.title + "   " + type
         }
         (cell.subviews.first { $0.identifier == Layout.cellID } as? NSTextField)?.stringValue = detail
+        if let root = cell as? RootResultCell { root.isRunning = running }
         cell.imageView?.image = icon
         return cell
     }

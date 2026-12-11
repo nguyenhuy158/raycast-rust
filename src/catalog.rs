@@ -9,6 +9,7 @@ const APPLICATION_ROOTS: &[&str] = &[
     "/System/Applications",
     "/System/Library/CoreServices/Applications",
 ];
+const FINDER_BUNDLE: &str = "/System/Library/CoreServices/Finder.app";
 const USER_APPS: &str = "Applications";
 const APP_EXTENSION: &str = "app";
 const FOLDER_DEPTH: usize = 2;
@@ -56,6 +57,10 @@ fn scan(folder: &Path, depth: usize, apps: &mut Vec<App>) {
 
 pub fn installed() -> Vec<App> {
     let mut apps = Vec::new();
+    let finder = Path::new(FINDER_BUNDLE);
+    if finder.is_dir() {
+        apps.extend(App::from_path(finder.to_owned()));
+    }
     for root in APPLICATION_ROOTS {
         scan(Path::new(root), FOLDER_DEPTH, &mut apps);
     }
