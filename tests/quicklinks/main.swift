@@ -50,3 +50,14 @@ for stale in [first, source] {
     } catch QuicklinkChange.Failure.stale {}
 }
 print("Quicklink identity, duplicate persistence and stale or built-in edit rejection passed")
+
+let transformed = QuicklinkTemplate(#"https://example.org/{argument name="term" | trim | uppercase}?lower={argument name="term"|trim|lowercase}&json={argument name="term"|trim|json-stringify}"#)!
+precondition(transformed.fields == ["term"])
+let destination = transformed.destination([" É/Ab&? "])!
+let components = URLComponents(url: destination, resolvingAgainstBaseURL: false)!
+precondition(components.percentEncodedPath == "/%C3%89%2FAB%26%3F")
+precondition(components.queryItems?.map(\.value) == ["é/ab&?", #""É/Ab&?""#])
+precondition(QuicklinkTemplate("https://example.org/{argument | raw}")?.destination(["two/segments"])?.path == "/two/segments")
+precondition(QuicklinkTemplate("https://example.org/{argument|percent-encode}")?.destination(["a b"])?.absoluteString == "https://example.org/a%20b")
+precondition(QuicklinkTemplate("https://example.org/{argument|unknown}") == nil)
+precondition(QuicklinkTemplate("https://{argument|raw}/") == nil)

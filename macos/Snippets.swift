@@ -11,29 +11,6 @@ struct Snippet: Codable, Equatable {
     static let maxKeywordUnits = 64
     private enum Token: String { case date, time, datetime, day, uuid, clipboard }
     private enum Field: String { case token, options, format, offset, locale, modifiers }
-    private enum ClipboardModifier: String, CaseIterable {
-        case uppercase, lowercase, trim, raw
-        case percentEncode = "percent-encode"
-        case jsonStringify = "json-stringify"
-
-        static let separator: Character = "|"
-        private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
-
-        func apply(to value: String) -> String? {
-            switch self {
-            case .uppercase: return value.uppercased()
-            case .lowercase: return value.lowercased()
-            case .trim: return value.trimmingCharacters(in: .whitespacesAndNewlines)
-            case .raw: return value
-            case .percentEncode: return value.addingPercentEncoding(withAllowedCharacters: Self.unreserved)
-            case .jsonStringify:
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = .withoutEscapingSlashes
-                return (try? encoder.encode(value)).flatMap { String(data: $0, encoding: .utf8) }
-            }
-        }
-    }
-    private static let modifierNames = ClipboardModifier.allCases.map(\.rawValue).joined(separator: "|")
     typealias ClipboardHistorySnapshot = () -> (Int) -> String?
     private static let historyOffset = #"[0-9]+"#
     private static let historyPrefix = "offset="
@@ -45,7 +22,7 @@ struct Snippet: Codable, Equatable {
     private static let unicodeOptions = try! NSRegularExpression(pattern: #"^(?:[a-z0-9]{3,8}(?:-|$))*(?:[a-z0-9][a-z](?:-[a-z0-9]{3,8})*(?:-|$))*$"#)
     private static let systemLocales = Set(Locale.availableIdentifiers.map { $0.replacingOccurrences(of: "_", with: "-").lowercased() })
     private static let attribute = #"format="(?<format>[^"\r\n]+)"|offset=(?<offset>\#(offsetValue)|\#(historyOffset))|\#(localeAttribute)"#
-    private static let tokenPattern = try! NSRegularExpression(pattern: #"\{(?<token>date|time|datetime|day|uuid|clipboard)(?<options>(?: +(?:\#(attribute)))*)(?<modifiers>(?: *\| *(?:\#(modifierNames)))*)\}"#)
+    private static let tokenPattern = try! NSRegularExpression(pattern: #"\{(?<token>date|time|datetime|day|uuid|clipboard)(?<options>(?: +(?:\#(attribute)))*)(?<modifiers>\#(PlaceholderModifier.chainPattern))\}"#)
     private static let attributePattern = try! NSRegularExpression(pattern: attribute)
     private static let fixedLocale = Locale(identifier: "en_US_POSIX")
     private static let weekdayTemplate = "EEEE"
@@ -71,8 +48,8 @@ struct Snippet: Codable, Equatable {
             guard modifiers.isEmpty || token == .clipboard,
                   var value = Self.value(token, attributes: attributes, date: date, zone: timeZone, clipboard: snapshot, history: lookup) else { continue }
             if !value.isEmpty {
-                for name in modifiers.split(separator: ClipboardModifier.separator) {
-                    guard let modifier = ClipboardModifier(rawValue: name.trimmingCharacters(in: .whitespaces)),
+                for name in modifiers.split(separator: PlaceholderModifier.separator) {
+                    guard let modifier = PlaceholderModifier(rawValue: name.trimmingCharacters(in: .whitespaces)),
                           let transformed = modifier.apply(to: value) else { continue }
                     value = transformed
                 }

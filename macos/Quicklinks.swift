@@ -155,14 +155,30 @@ enum QuicklinkChange {
 }
 
 struct QuicklinkTemplate {
-    private static let argument = try! NSRegularExpression(pattern: #"[{]argument(?: name="([^"{}]+)")?[}]|[{]query[}]"#)
+    private static let argument = try! NSRegularExpression(pattern: #"[{]argument(?: name="(?<name>[^"{}]+)")?(?<modifiers>\#(PlaceholderModifier.chainPattern))[}]|[{]query[}]"#)
     private static let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_~.")
     private static let maximumArguments = 3
     private static let schemeSeparator = "://"
     private static let allowedSchemes: Set<String> = ["http", "https", "spotify", "slack", "shortcuts"]
     private static let legacyName = "query"
     private let parts: [String]
-    private let slots: [Int]
+    private enum Field: String { case name, modifiers }
+    private struct Substitution {
+        let slot: Int
+        let modifiers: [PlaceholderModifier]
+
+        func render(_ input: String) -> String? {
+            guard !input.isEmpty else { return nil }
+            var value = input
+            for modifier in modifiers {
+                guard let result = modifier.apply(to: value) else { return nil }
+                value = result
+            }
+            if modifiers.contains(.raw) || modifiers.last == .percentEncode { return value }
+            return value.addingPercentEncoding(withAllowedCharacters: QuicklinkTemplate.safe)
+        }
+    }
+    private let slots: [Substitution]
     private let path: String?
     let fields: [String]
 
@@ -180,22 +196,28 @@ struct QuicklinkTemplate {
         guard !authority.contains("{"), !authority.contains("}") else { return nil }
         let source = target as NSString
         var pieces: [String] = []
-        var positions: [Int] = []
+        var positions: [Substitution] = []
         var labels: [String] = []
         var named: [String: Int] = [:]
         var cursor = 0
         for match in Self.argument.matches(in: target, range: NSRange(location: 0, length: source.length)) {
             pieces.append(source.substring(with: NSRange(location: cursor, length: match.range.location - cursor)))
-            let name = match.range(at: 1).location != NSNotFound ? source.substring(with: match.range(at: 1))
+            let name = match.range(withName: Field.name.rawValue).location != NSNotFound ? source.substring(with: match.range(withName: Field.name.rawValue))
                 : (source.substring(with: match.range) == Quicklink.placeholder ? Self.legacyName : nil)
-            if let name, let slot = named[name] {
-                positions.append(slot)
+            let range = match.range(withName: Field.modifiers.rawValue)
+            let modifiers = range.location == NSNotFound ? [] : source.substring(with: range).split(separator: PlaceholderModifier.separator).compactMap {
+                PlaceholderModifier(rawValue: $0.trimmingCharacters(in: .whitespaces))
+            }
+            let slot: Int
+            if let name, let existing = named[name] {
+                slot = existing
             } else {
                 guard labels.count < Self.maximumArguments else { return nil }
-                if let name { named[name] = labels.count }
-                positions.append(labels.count)
-                labels.append(name ?? "Argument " + String(labels.count + 1))
+                slot = labels.count
+                if let name { named[name] = slot }
+                labels.append(name ?? "Argument " + String(slot + 1))
             }
+            positions.append(Substitution(slot: slot, modifiers: modifiers))
             cursor = NSMaxRange(match.range)
         }
         pieces.append(source.substring(from: cursor))
@@ -209,8 +231,8 @@ struct QuicklinkTemplate {
         guard values.count == fields.count else { return nil }
         if let path { return URL(fileURLWithPath: path) }
         var result = parts[0]
-        for (index, slot) in slots.enumerated() {
-            guard !values[slot].isEmpty, let encoded = values[slot].addingPercentEncoding(withAllowedCharacters: Self.safe) else { return nil }
+        for (index, substitution) in slots.enumerated() {
+            guard let encoded = substitution.render(values[substitution.slot]) else { return nil }
             result += encoded + parts[index + 1]
         }
         guard let url = URL(string: result), let scheme = url.scheme?.lowercased(), Self.allowedSchemes.contains(scheme),
