@@ -9,13 +9,27 @@ enum QueryAction: String {
         let symbol: String
         let colors: [NSColor]
         switch self {
-        case .files: (symbol, colors) = ("magnifyingglass.circle.fill", [.white, .systemRed])
+        case .files: return Self.fileIcon
         case .google: (symbol, colors) = ("globe.americas.fill", [.systemBlue])
         case .dictionary: (symbol, colors) = ("book.closed.fill", [.systemBrown])
         }
         return NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: colors))
     }
+
+    private static let fileIcon: NSImage = {
+        let size = NSSize(width: 18, height: 18)
+        let radius: CGFloat = 4
+        let inset: CGFloat = 3
+        return NSImage(size: size, flipped: false) { bounds in
+            NSColor.systemRed.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+            let glass = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(paletteColors: [.white]))
+            glass?.draw(in: bounds.insetBy(dx: inset, dy: inset))
+            return true
+        }
+    }()
 
     private static let browserName: String = {
         guard let url = URL(string: "https://www.google.com"),
