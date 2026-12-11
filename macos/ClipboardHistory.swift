@@ -155,6 +155,7 @@ struct ClipboardEntry: Codable, Equatable {
         return fractionalDate.date(from: value) ?? date.date(from: value)
     }
     var displayName: String { customName ?? label }
+    private static let emailScheme = "mailto:"
     private static let emailPattern = #"^[^@\s]+@[^@\s]+\.[^@\s]+$"#
     private static let colorPattern = #"^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"#
 
@@ -163,8 +164,9 @@ struct ClipboardEntry: Codable, Equatable {
         if types[NSPasteboard.PasteboardType.fileURL.rawValue] != nil { return .file }
         if types[NSPasteboard.PasteboardType.png.rawValue] != nil || types[NSPasteboard.PasteboardType.tiff.rawValue] != nil { return .image }
         let value = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.hasPrefix("mailto:") || value.range(of: Self.emailPattern, options: .regularExpression) != nil { return .email }
+        if value.lowercased().hasPrefix(Self.emailScheme) { return .email }
         if types[NSPasteboard.PasteboardType.URL.rawValue] != nil || (!value.contains(where: \.isWhitespace) && URL(string: value)?.host != nil) { return .link }
+        if value.range(of: Self.emailPattern, options: .regularExpression) != nil { return .email }
         if value.range(of: Self.colorPattern, options: .regularExpression) != nil { return .color }
         return .text
     }
