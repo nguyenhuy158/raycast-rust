@@ -45,9 +45,12 @@ _ = try history.mergeImported([link])
 try history.editContent(link, texts: ["https://example.invalid/b"])
 let newLink = history.entries.first { $0.id == link.id }!
 precondition(newLink.kind == .link && newLink.items[0][url] == Data("https://example.invalid/b".utf8))
+precondition(history.results(matching: "", kind: .link).map(\.id) == [link.id])
 try history.editContent(newLink, texts: ["#abcdef"])
 let color = history.entries.first { $0.id == link.id }!
 precondition(color.kind == .color && color.items[0][url] == nil)
+precondition(history.results(matching: "", kind: .link).isEmpty)
+precondition(history.results(matching: "abc", kind: .color).map(\.id) == [link.id])
 let archiveBeforeRejectedEdit = try Data(contentsOf: archive)
 do {
     try history.editContent(color, texts: [String(repeating: "x", count: ClipboardEntry.maxBytes + 1)])
