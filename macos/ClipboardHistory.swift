@@ -667,7 +667,18 @@ final class ClipboardHistory {
     }
 
     func remove(_ id: UUID) throws {
-        let next = entries.filter { $0.id != id }
+        try remove([id])
+    }
+
+    func remove(_ selection: ClipboardDeletion) throws {
+        let matching = entries.filter { selection.entries.contains(ClipboardDeletion.Entry($0)) }
+        try remove(Set(matching.map(\.id)))
+    }
+
+    private func remove(_ ids: Set<UUID>) throws {
+        guard !ids.isEmpty else { return }
+        let next = entries.filter { !ids.contains($0.id) }
+        guard next.count != entries.count else { return }
         try storeDurable(next)
         entries = next
         changed?()

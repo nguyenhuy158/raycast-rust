@@ -1054,6 +1054,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             clipboardTypes.performClick(nil)
             return true
         }
+        if browsingHistory, key == kVK_ANSI_X,
+           NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .shift] {
+            chooseClipboardDeletion()
+            return true
+        }
         if browsingHistory, selectedClip != nil, NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
             switch key {
             case kVK_Return, kVK_ANSI_KeypadEnter: alternateClipboardAction()
@@ -1352,6 +1357,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 share.representedObject = entry.id
                 if entry.isTextGroup { items.append((ClipboardEntry.saveAsSnippetTitle, #selector(saveClipAsSnippet))) }
             }
+            if !history.entries.isEmpty { items.append((ClipboardDeletion.title, #selector(chooseClipboardDeletion))) }
             items.append((SequenceCommand.paste.rawValue, #selector(pasteSequentially)))
             items.append((SequenceCommand.reset.rawValue, #selector(resetSequence)))
             items.append((history.active ? "Pause Recording" : "Start Recording", #selector(toggleCapture)))
@@ -1686,6 +1692,35 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     @objc private func pinEntry() {
         guard let entry = selectedClip else { return }
         do { try history.togglePin(entry.id) } catch { footer.stringValue = error.localizedDescription }
+    }
+
+    @objc private func chooseClipboardDeletion() {
+        guard browsingHistory, !history.entries.isEmpty, panel.attachedSheet == nil else { return }
+        let snapshot = history.entries.map(ClipboardDeletion.Entry.init)
+        let now = Date()
+        let alert = NSAlert()
+        alert.messageText = ClipboardDeletion.title
+        alert.informativeText = "Choose entries by their copy date across all search results. Entries without a date are included only in All Entries."
+        let scopes = NSPopUpButton()
+        scopes.addItems(withTitles: ClipboardDeletionScope.allCases.map(\.rawValue))
+        let pins = NSButton(checkboxWithTitle: "Include pinned entries", target: nil, action: nil)
+        let controls = NSStackView(views: [scopes, pins])
+        controls.orientation = .vertical
+        controls.alignment = .leading
+        controls.setFrameSize(controls.fittingSize)
+        alert.accessoryView = controls
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: panel) { [weak self] response in
+            guard let self, response == .alertFirstButtonReturn,
+                  let name = scopes.selectedItem?.title, let scope = ClipboardDeletionScope(rawValue: name) else { return }
+            let selection = ClipboardDeletion(entries: snapshot, scope: scope, includingPinned: pins.state == .on, now: now)
+            selection.confirmation.beginSheetModal(for: self.panel) { response in
+                guard response == .alertSecondButtonReturn else { return }
+                do { try self.history.remove(selection) }
+                catch { self.footer.stringValue = error.localizedDescription }
+            }
+        }
     }
 
     @objc private func deleteEntry() {

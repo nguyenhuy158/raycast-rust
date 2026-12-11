@@ -7,7 +7,7 @@ The [Raycast Clipboard History manual](https://manual.raycast.com/clipboard-hist
 | Workflow | Current evidence or remaining work |
 | --- | --- |
 | Search, copy and paste | Search UI implemented. Isolated pasteboard test restores text, URLs, file references and PNG data. Direct paste into another app requires Accessibility and a focused destination. |
-| Pin, unpin and delete | A pinned image survived reloading the local archive in the fixture test. Removing it persisted. |
+| Pin, unpin and delete | Pin, unpin and delete single entries. Delete Entries… previews and confirms bulk deletion by copy time or across the whole history. |
 | Recording controls | Settings and Actions can start or pause future captures. Settings shows recording status and lets you add or remove excluded applications. Passwords and Keychain Access are excluded by default. |
 | Entry management | Command–E edits the display name. Pinned names persist and the original content stays searchable. Command–P opens the type filter for text, images, files, links, emails and hex colors. Edit Content opens a multiline editor for text, links and colors. Text groups have a selector for each item. Saving replaces only changed members with the new plain text and retains a valid edited URL for native links. Bulk deletion by time remains pending. |
 | Formats | Grouped items retain item order and captured text, link, file, PNG, TIFF, RTF and HTML representations. Actions offers plain text, PNG, RTF and HTML when every item can supply that format. TIFF conversion preserves image dimensions within the decoded-pixel limit. A named pasteboard fixture verified pin reload, format isolation and conversion failure preserving prior contents. Settings → Prefer pasting as plain text converts text-only groups on Paste to Active App. Copy to Clipboard, explicit Paste as actions and groups containing files or images preserve their respective formats. Extra source formats remain pending. |
@@ -16,6 +16,10 @@ The [Raycast Clipboard History manual](https://manual.raycast.com/clipboard-hist
 | Preferences | Assign a command alias or hotkey from the launcher Actions menu. Settings → Clipboard Primary Action selects Paste to Active App (default) or Copy to Clipboard for Return. Command-Return runs the alternate action. Enable Update history after action to move the selected entry to the top of its pinned or recent section when you copy or paste it. The preference starts off. Retention and Universal Clipboard preferences remain pending. |
 | Sequential paste | Paste one entry at a time, reset the sequence and configure its timeout and trailing newline in Settings. See [Paste Sequentially](#paste-sequentially). |
 | Ask Clipboard | AI-assisted search and editing remain pending. |
+
+### Delete multiple entries
+
+In Clipboard History, choose **Actions → Delete Entries…** or press **⇧⌘X**. Choose the last 5, 15 or 30 minutes, the last hour or 24 hours, or all entries. The scope covers the whole history, including entries hidden by a search or type filter. Pinned entries are kept unless you select **Include pinned entries**. Entries without a known copy date match only **All Entries**. Review the counts and click **Delete** to confirm. Entries captured, copied again or newly pinned after you open the chooser are kept.
 
 ## Excluded applications
 
