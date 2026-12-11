@@ -1,3 +1,6 @@
+const PUBLIC_JITSI_HOST: &str = "meet.jit.si";
+const PATH_SEPARATOR: char = '/';
+
 #[uniffi::export]
 pub fn supported_meeting_route(host: String, path: String) -> bool {
     let host = host.to_ascii_lowercase();
@@ -29,6 +32,10 @@ pub fn supported_meeting_route(host: String, path: String) -> bool {
         ["l/meetup-join/", "meet/"]
             .iter()
             .any(|p| route.strip_prefix(p).is_some_and(|tail| !tail.is_empty()))
+    } else if host == PUBLIC_JITSI_HOST {
+        let room = path.strip_prefix(PATH_SEPARATOR).unwrap_or_default();
+        let room = room.strip_suffix(PATH_SEPARATOR).unwrap_or(room);
+        !room.is_empty() && !room.contains(PATH_SEPARATOR)
     } else if domain("webex.com") {
         route.starts_with("meet/") || route.starts_with("join/") || route.contains("/j.php")
     } else {
@@ -49,6 +56,12 @@ mod tests {
             ("zoom.us.attacker.example", "/j/1234567", false),
             ("zoom.us", "/pricing", false),
             ("teams.microsoft.com", "/l/meetup-join/demo", true),
+            ("meet.jit.si", "/QuarterlyReview", true),
+            ("meet.jit.si", "/Room-With-Spaces/", true),
+            ("meet.jit.si", "/", false),
+            ("meet.jit.si", "//invalid", false),
+            ("meet.jit.si", "/static/file.js", false),
+            ("meet.jit.si.example.org", "/Room", false),
             ("example.webex.com", "/meet/demo", true),
         ] {
             assert_eq!(supported_meeting_route(host.into(), path.into()), valid);
