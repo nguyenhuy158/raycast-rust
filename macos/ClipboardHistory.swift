@@ -129,8 +129,21 @@ struct ClipboardEntry: Codable, Equatable {
         return format
     }()
     private static let date = ISO8601DateFormatter()
+    private static let canonicalTimestamp = try! NSRegularExpression(pattern: #"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?<milliseconds>\.[0-9]{3})?Z\z"#)
+    private static let millisecondsGroup = "milliseconds"
+
     var recordedDate: Date? {
-        copiedAt ?? importedCreatedAt.flatMap { Self.fractionalDate.date(from: $0) ?? Self.date.date(from: $0) }
+        copiedAt ?? importedCreatedAt.flatMap(Self.parseTimestamp)
+    }
+
+    private static func parseTimestamp(_ value: String) -> Date? {
+        guard !value.isEmpty else { return nil }
+        if #available(macOS 12, *),
+           let match = canonicalTimestamp.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) {
+            let fractional = match.range(withName: millisecondsGroup).location != NSNotFound
+            if let parsed = try? Date.ISO8601FormatStyle(includingFractionalSeconds: fractional).parse(value) { return parsed }
+        }
+        return fractionalDate.date(from: value) ?? date.date(from: value)
     }
     var displayName: String { customName ?? label }
     private static let emailPattern = #"^[^@\s]+@[^@\s]+\.[^@\s]+$"#

@@ -173,3 +173,15 @@ precondition(sectionHistory.results(matching: "group", kind: .text).map(\.id) ==
 try sectionHistory.togglePin(undated.id)
 precondition(sectionHistory.results(matching: "group", kind: .text).map(\.id) == [newer.id, older.id, undated.id, secondUndated.id])
 precondition(sectionHistory.results(matching: "unknown", kind: .text).map(\.id) == [undated.id, secondUndated.id])
+
+let fractionalDate = ISO8601DateFormatter()
+fractionalDate.formatOptions.insert(.withFractionalSeconds)
+let plainDate = ISO8601DateFormatter()
+for timestamp in ["2024-01-02T03:04:05Z", "2024-01-02T03:04:05.001Z", "2024-01-02T03:04:05.999Z",
+                  "2024-01-02T03:04:05.123456Z", "2024-01-02T03:04:05.987654321Z", "2024-01-02T03:04:05.25-08:00",
+                  "2024-01-02T03:04:05+07:00", "2024-02-30T12:00:00Z", "unknown", ""] {
+    let entry = try ClipboardEntry(importedTexts: ["Fixture"], pinned: false, createdAt: timestamp)
+    precondition(entry.recordedDate == (fractionalDate.date(from: timestamp) ?? plainDate.date(from: timestamp)))
+    precondition(entry.importedCreatedAt == timestamp)
+}
+print("Canonical and legacy timestamps preserve recorded dates and raw import keys")
