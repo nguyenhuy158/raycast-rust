@@ -19,12 +19,6 @@ final class ClipboardSequence {
 
     private static let timeoutKey = "clipboardPasteSequenceTimeout"
     private static let newlineKey = "clipboardPasteSequenceNewline"
-    private static let fractionalDate: ISO8601DateFormatter = {
-        let format = ISO8601DateFormatter()
-        format.formatOptions.insert(.withFractionalSeconds)
-        return format
-    }()
-    private static let date = ISO8601DateFormatter()
     private let defaults: UserDefaults
     private let clock: () -> TimeInterval
     private var remaining = ArraySlice<UUID>()
@@ -57,8 +51,7 @@ final class ClipboardSequence {
         let now = clock()
         if version != history.pasteboardVersion || lastPaste.map({ now - $0 >= TimeInterval(timeout.rawValue) }) != false {
             let dates = history.entries.map { entry in
-                let date = entry.copiedAt ?? entry.importedCreatedAt.flatMap { Self.fractionalDate.date(from: $0) ?? Self.date.date(from: $0) }
-                return (entry.id, date ?? .distantPast)
+                (entry.id, entry.recordedDate ?? .distantPast)
             }
             remaining = dates.sorted { $0.1 > $1.1 }.map { $0.0 }[...]
         }
