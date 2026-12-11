@@ -116,6 +116,7 @@ struct ClipboardEntry: Codable, Equatable {
     let id: UUID
     var items: [[String: Data]]
     var copiedAt: Date?
+    var lastUsedAt: Date?
     var label: String
     var contentRevision: UUID?
     var editedImportIdentity: ClipboardImportIdentity?
@@ -291,6 +292,7 @@ struct ClipboardEntry: Codable, Equatable {
 }
 
 final class ClipboardHistory {
+    private static let updateHistoryPreference = "clipboardUpdateHistoryAfterAction"
     private static let plainTextPreference = "clipboardPreferPlainText"
     private static let recordingKey = "clipboardCaptureEnabled"
     private static let exclusionsKey = "clipboardExcludedApplications"
@@ -313,6 +315,10 @@ final class ClipboardHistory {
         get { defaults.string(forKey: PrimaryAction.preference).flatMap(PrimaryAction.init(rawValue:)) ?? .paste }
         set { defaults.set(newValue.rawValue, forKey: PrimaryAction.preference) }
     }
+    var updatesHistoryAfterAction: Bool {
+        get { defaults.bool(forKey: Self.updateHistoryPreference) }
+        set { defaults.set(newValue, forKey: Self.updateHistoryPreference) }
+    }
     var prefersPlainText: Bool {
         get { defaults.bool(forKey: Self.plainTextPreference) }
         set { defaults.set(newValue, forKey: Self.plainTextPreference) }
@@ -332,6 +338,7 @@ final class ClipboardHistory {
     private var indexedText = [UUID: String]()
     private var pendingImages = [ClipboardEntry]()
     private var indexingID: UUID?
+    private var latestDisplayDate = Date.distantPast
     private var chronologicalOrder = [Int]()
     private var displayOrder = [Int]()
     private(set) var entries: [ClipboardEntry] {
@@ -365,12 +372,25 @@ final class ClipboardHistory {
     }
 
     private func updateDisplayOrder() {
-        let dated: [(index: Int, date: Date)] = entries.enumerated().map { ($0.offset, $0.element.recordedDate ?? .distantPast) }
+        let dated = entries.enumerated().map { index, entry in
+            let copied = entry.recordedDate ?? .distantPast
+            return (index: index, copied: copied, activity: max(copied, entry.lastUsedAt ?? copied))
+        }
         chronologicalOrder = dated.sorted { left, right in
-            if left.date == right.date { return left.index < right.index }
-            return left.date > right.date
+            if left.copied == right.copied { return left.index < right.index }
+            return left.copied > right.copied
         }.map(\.index)
-        displayOrder = chronologicalOrder.filter { entries[$0].pinned } + chronologicalOrder.filter { !entries[$0].pinned }
+        let recentOrder: [Int]
+        if dated.contains(where: { $0.activity != $0.copied }) {
+            recentOrder = dated.sorted { left, right in
+                if left.activity == right.activity { return left.index < right.index }
+                return left.activity > right.activity
+            }.map(\.index)
+        } else {
+            recentOrder = chronologicalOrder
+        }
+        latestDisplayDate = recentOrder.first.map { dated[$0].activity } ?? .distantPast
+        displayOrder = recentOrder.filter { entries[$0].pinned } + recentOrder.filter { !entries[$0].pinned }
     }
 
     func snippetHistory() -> (Int) -> String? {
@@ -505,7 +525,10 @@ final class ClipboardHistory {
             newest = next.remove(at: index)
         }
         newest.sourceApplicationName = source
-        newest.copiedAt = Date()
+        let copied = Date()
+        newest.copiedAt = copied
+        let followsPromotion = latestDisplayDate >= copied && entries.contains { $0.lastUsedAt != nil }
+        newest.lastUsedAt = followsPromotion ? nextDisplayDate(copied) : nil
         next.insert(newest, at: 0)
         var size = 0
         var recentCount = 0
@@ -709,6 +732,24 @@ final class ClipboardHistory {
                 }
             }
         }
+    }
+
+    private func nextDisplayDate(_ now: Date) -> Date {
+        max(now, Date(timeIntervalSinceReferenceDate: latestDisplayDate.timeIntervalSinceReferenceDate.nextUp))
+    }
+
+    func recordAction(on id: UUID) throws {
+        guard updatesHistoryAfterAction, let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        var next = entries
+        next[index].lastUsedAt = nextDisplayDate(Date())
+        if next[index].isDurable {
+            try storeDurable(next)
+        } else {
+            let used = next.remove(at: index)
+            next.insert(used, at: next.firstIndex(where: { !$0.pinned }) ?? next.endIndex)
+        }
+        entries = next
+        changed?()
     }
 
     func restore(_ entry: ClipboardEntry, for action: PrimaryAction) -> Bool {
