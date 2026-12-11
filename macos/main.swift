@@ -13,6 +13,7 @@ private enum Layout {
     static let searchHeight: CGFloat = 56
     static let footerHeight: CGFloat = 40
     static let icon = NSSize(width: 20, height: 20)
+    static let rootCellID = NSUserInterfaceItemIdentifier("rootApplication")
     static let cellID = NSUserInterfaceItemIdentifier("application")
 }
 
@@ -360,6 +361,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         listTrailing.isActive = true
         clipboardListWidth = scroll.widthAnchor.constraint(equalTo: content.widthAnchor, multiplier: Layout.clipboardListFraction)
         clipboardSearchWidth = field.trailingAnchor.constraint(equalTo: clipboardTypes.leadingAnchor, constant: -Layout.inset)
+        let listTop = scroll.topAnchor.constraint(equalTo: section.bottomAnchor)
+        resultsTop = listTop
         NSLayoutConstraint.activate([
             clipboardTypes.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Layout.inset),
             clipboardTypes.centerYAnchor.constraint(equalTo: field.centerYAnchor),
@@ -386,7 +389,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             emojiGrid.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
             emojiGrid.topAnchor.constraint(equalTo: scroll.topAnchor),
             emojiGrid.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
-            scroll.topAnchor.constraint(equalTo: section.bottomAnchor, constant: Layout.inset / 4),
+            listTop,
             bottomRule.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
             bottomRule.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             bottomRule.trailingAnchor.constraint(equalTo: content.trailingAnchor),
@@ -466,10 +469,15 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
     }
 
+    private var resultsTop: NSLayoutConstraint?
+
+    private var isRoot: Bool {
+        !browsingSchedule && !browsingFiles && !browsingQuicklinks && !browsingSnippets && !browsingEmoji && !browsingHistory && noteSearchID == nil
+    }
+
     private var canUpdateRootReminder: Bool {
         panel.isVisible && panel.attachedSheet == nil && actionPanel == nil && snippetEditor == nil
-            && field.stringValue.isEmpty && !browsingSchedule && !browsingFiles && !browsingQuicklinks && !browsingSnippets
-            && !browsingEmoji && !browsingHistory && noteSearchID == nil
+            && field.stringValue.isEmpty && isRoot
     }
 
     private func updateRootReminder() {
@@ -506,6 +514,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         panel.filePreview.close(returnToSearch: false)
         closeActions()
         let query = field.stringValue
+        let style: NSTableView.Style = isRoot ? .plain : .inset
+        if table.style != style { table.style = style }
+        resultsTop?.constant = isRoot ? Layout.inset / 2 + Layout.inset / 4 : Layout.inset / 4
         table.enclosingScrollView?.isHidden = browsingEmoji
         clipboardDivider.isHidden = !browsingHistory
         clipboardListWidth?.isActive = browsingHistory
@@ -2176,6 +2187,10 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     func numberOfRows(in tableView: NSTableView) -> Int { matches.count }
 
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        isRoot ? LauncherSelectionRow(horizontalInset: Layout.inset / 2) : nil
+    }
+
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard matches.indices.contains(row) else { return nil }
         let title: String
@@ -2229,7 +2244,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             container.addSubview(label)
             label.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([
-                label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Layout.inset / 2),
+                label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: isRoot ? Layout.inset : Layout.inset / 2),
                 label.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor),
                 label.centerYAnchor.constraint(equalTo: container.centerYAnchor)
             ])
@@ -2330,11 +2345,13 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             }
         }
         let cell: NSTableCellView
-        if let reused = tableView.makeView(withIdentifier: Layout.cellID, owner: self) as? NSTableCellView {
+        let identifier = isRoot ? Layout.rootCellID : Layout.cellID
+        if let reused = tableView.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView {
             cell = reused
         } else {
             cell = NSTableCellView()
-            cell.identifier = Layout.cellID
+            cell.identifier = identifier
+            let edge = isRoot ? Layout.inset : Layout.inset / 2
             let image = NSImageView()
             let label = NSTextField(labelWithString: "")
             label.lineBreakMode = .byTruncatingTail
@@ -2349,13 +2366,13 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             cell.imageView = image
             cell.textField = label
             NSLayoutConstraint.activate([
-                image.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: Layout.inset / 2),
+                image.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: edge),
                 image.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
                 image.widthAnchor.constraint(equalToConstant: Layout.icon.width),
                 image.heightAnchor.constraint(equalToConstant: Layout.icon.height),
                 label.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: Layout.inset / 2),
                 label.trailingAnchor.constraint(lessThanOrEqualTo: kind.leadingAnchor, constant: -Layout.inset / 4),
-                kind.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -Layout.inset / 2),
+                kind.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -edge),
                 kind.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
                 label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
             ])

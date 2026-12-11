@@ -1,7 +1,16 @@
 import AppKit
 import Carbon
 
-private final class ActionRow: NSTableRowView {
+final class LauncherSelectionRow: NSTableRowView {
+    private let horizontalInset: CGFloat
+
+    init(horizontalInset: CGFloat = 1) {
+        self.horizontalInset = horizontalInset
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
     private static let radius: CGFloat = 6
     private static let selectionOpacity: CGFloat = 0.12
     private static let highContrastOpacity: CGFloat = 0.25
@@ -9,7 +18,7 @@ private final class ActionRow: NSTableRowView {
     override func drawSelection(in dirtyRect: NSRect) {
         let opacity = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? Self.highContrastOpacity : Self.selectionOpacity
         NSColor.labelColor.withAlphaComponent(opacity).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: Self.radius, yRadius: Self.radius).fill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: horizontalInset, dy: 1), xRadius: Self.radius, yRadius: Self.radius).fill()
     }
 }
 
@@ -184,7 +193,7 @@ final class ActionPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
 
     func numberOfRows(in tableView: NSTableView) -> Int { results.count }
 
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { ActionRow() }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { LauncherSelectionRow() }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let item = results[row]
