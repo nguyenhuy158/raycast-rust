@@ -1,6 +1,7 @@
 import AppKit
 
 enum QueryAction: String {
+    case openPath = "Open in Finder"
     case files = "Search Files"
     case google = "Search Google"
     case dictionary = "Define Word"
@@ -9,6 +10,7 @@ enum QueryAction: String {
         let symbol: String
         let colors: [NSColor]
         switch self {
+        case .openPath: (symbol, colors) = ("folder", [.systemBlue])
         case .files: return Self.fileIcon
         case .google: (symbol, colors) = ("globe.americas.fill", [.systemBlue])
         case .dictionary: (symbol, colors) = ("book.closed.fill", [.systemBrown])
@@ -39,14 +41,28 @@ enum QueryAction: String {
 
     var source: String {
         switch self {
-        case .files: return "File Search"
+        case .files, .openPath: return "File Search"
         case .google: return Self.browserName
         case .dictionary: return "Dictionary"
         }
     }
 
+    static func localPath(_ query: String) -> String? {
+        let separator = "/"
+        let home = "~"
+        if query.hasPrefix(separator) { return query }
+        guard query == home || query.hasPrefix(home + separator) else { return nil }
+        return (query as NSString).expandingTildeInPath
+    }
+
     func open(query: String) -> Bool {
         switch self {
+        case .openPath:
+            guard let path = Self.localPath(query) else { return false }
+            var directory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &directory) else { return false }
+            let parent = URL(fileURLWithPath: path).deletingLastPathComponent().path
+            return NSWorkspace.shared.selectFile(directory.boolValue ? nil : path, inFileViewerRootedAtPath: directory.boolValue ? path : parent)
         case .files: return NSWorkspace.shared.showSearchResults(forQueryString: query)
         case .google:
             guard let template = searchLinks().first(where: { $0.name == "Google" })?.template,

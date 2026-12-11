@@ -844,6 +844,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
                 matches.insert(contentsOf: ranked, at: 0)
             }
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if QueryAction.localPath(query) != nil { matches.insert(.queryAction(.openPath), at: 0) }
                 matches.append(.queryHeading("Use “" + query + "” with…"))
                 if !QueryAction.files.rawValue.localizedCaseInsensitiveContains(query) { matches.append(.queryAction(.files)) }
                 matches.append(.queryAction(.google))
