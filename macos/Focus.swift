@@ -2,6 +2,20 @@ import AppKit
 import UniformTypeIdentifiers
 
 final class FocusStore {
+    enum SnoozeDuration: Int, CaseIterable {
+        case disabled = 0, one = 1, three = 3, five = 5, ten = 10
+        var title: String {
+            switch self {
+            case .disabled: return "No Snooze"
+            case .one: return "1 minute"
+            default: return "\(rawValue) minutes"
+            }
+        }
+    }
+
+    private static let snoozeKey = "focusSnoozeMinutes"
+    private static let exemptionsKey = "focusSnoozeDeadlines"
+    private static let secondsPerMinute: Int64 = 60
     static let startTitle = "Start Focus Session"
     static let editTitle = "Edit Focus Session"
     static let activeTitle = "Show Focus Session"
@@ -49,10 +63,40 @@ final class FocusStore {
         defaults.data(forKey: Self.targetsKey).flatMap { try? JSONDecoder().decode(FocusTargets.self, from: $0) }
     }
 
+    var snoozeDuration: SnoozeDuration {
+        get { (defaults.object(forKey: Self.snoozeKey) as? Int).flatMap(SnoozeDuration.init(rawValue:)) ?? .three }
+        set {
+            defaults.set(newValue.rawValue, forKey: Self.snoozeKey)
+            if newValue == .disabled { defaults.removeObject(forKey: Self.exemptionsKey) }
+        }
+    }
+
+    private var deadlines: [String: Int64] {
+        defaults.dictionary(forKey: Self.exemptionsKey) as? [String: Int64] ?? [:]
+    }
+
+    func isSnoozed(_ target: FocusTargets.Rule) -> Bool {
+        guard let deadline = deadlines[target.key] else { return false }
+        return deadline > now()
+    }
+
+    func snooze(_ target: FocusTargets.Rule) -> Bool {
+        guard current?.paused == false, snoozeDuration != .disabled, let targets else { return false }
+        switch target {
+        case .application(let id): guard targets.applications.contains(id.lowercased()) else { return false }
+        case .website(let host): guard targets.websites.contains(host.lowercased()) else { return false }
+        }
+        var active = deadlines.filter { $0.value > now() }
+        active[target.key] = now() + Int64(snoozeDuration.rawValue) * Self.secondsPerMinute
+        defaults.set(active, forKey: Self.exemptionsKey)
+        return true
+    }
+
     func restart() -> FocusProgress? {
         guard let session = current, let saved = startFocus(goal: session.goal, minutes: session.minutes, now: now()) else { return nil }
         defaults.set(saved, forKey: Self.key)
         defaults.removeObject(forKey: Self.sleepKey)
+        defaults.removeObject(forKey: Self.exemptionsKey)
         return current
     }
 
@@ -69,7 +113,7 @@ final class FocusStore {
     }
 
     func complete() {
-        for key in [Self.key, Self.targetsKey, Self.sleepKey, Self.menuKey] { defaults.removeObject(forKey: key) }
+        for key in [Self.key, Self.targetsKey, Self.sleepKey, Self.menuKey, Self.exemptionsKey] { defaults.removeObject(forKey: key) }
     }
 }
 
@@ -90,6 +134,7 @@ final class FocusPanel: NSObject, NSWindowDelegate {
     private let applications = NSTextField()
     private let websites = NSTextField()
     private let pauseButton = NSButton()
+    private var lastBlocked: (target: FocusTargets.Rule, application: NSRunningApplication?)?
     private let blockedTitle = NSTextField(labelWithString: "")
     private var monitor: Timer?
     private let caption = NSTextField(labelWithString: "")
@@ -236,6 +281,7 @@ final class FocusPanel: NSObject, NSWindowDelegate {
             form(message: editing ? "Enter a goal and a total duration longer than elapsed time (up to 1440 minutes), or No Limit." : "Enter a goal and a duration of 1–1440 minutes, or select No Limit.")
             return
         }
+        lastBlocked = nil
         blockedTitle.stringValue = ""
         editing = false
         display(session)
@@ -257,6 +303,7 @@ final class FocusPanel: NSObject, NSWindowDelegate {
     @objc private func togglePause() {
         guard let session = store.current else { return }
         store.pause(!session.paused)
+        lastBlocked = nil
         blockedTitle.stringValue = ""
         if let updated = store.current { display(updated); watch() }
     }
@@ -287,19 +334,24 @@ final class FocusPanel: NSObject, NSWindowDelegate {
         guard let session = store.current else { return }
         guard !session.paused, let app = NSWorkspace.shared.frontmostApplication, app != .current,
               let id = app.bundleIdentifier, let targets = store.targets else { return }
-        let target = targets.blocked(application: id) {
+        let target = targets.blockedRule(application: id, snoozed: store.isSnoozed) {
             let host = FocusTargets.visibleHost(process: app.processIdentifier)
             if host == nil {
                 let message = AXIsProcessTrusted() ? "This window does not expose a website address." : "Website blocking needs Accessibility permission."
                 if blockedTitle.stringValue != message {
+                    lastBlocked = nil
                     blockedTitle.stringValue = message
+                    if store.inMenuBar { syncMenu(session) }
                     if panel.isVisible && !editing { display(session) }
                 }
             }
             return host
         }
-        guard let target, NSWorkspace.shared.frontmostApplication == app, app.hide() else { return }
-        blockedTitle.stringValue = "Blocked during this session: " + target
+        guard let target else { return }
+        guard NSWorkspace.shared.frontmostApplication == app, app.hide() else { return }
+        lastBlocked = (target, app)
+        blockedTitle.stringValue = "Blocked during this session: " + target.label
+        if store.inMenuBar { syncMenu(session) }
         if !editing && !store.inMenuBar { display(session); panel.orderFrontRegardless() }
     }
 
@@ -319,6 +371,7 @@ final class FocusPanel: NSObject, NSWindowDelegate {
         stack.addArrangedSubview(NSStackView(views: [editButton, moveButton]))
         syncMenu(session)
         if !blockedTitle.stringValue.isEmpty { stack.addArrangedSubview(blockedTitle) }
+        if let snoozeTitle { stack.addArrangedSubview(NSButton(title: snoozeTitle, target: self, action: #selector(snooze))) }
         updateCountdown(session)
     }
 
@@ -348,6 +401,11 @@ final class FocusPanel: NSObject, NSWindowDelegate {
         for (title, selector) in actions {
             menu.addItem(withTitle: title, action: selector, keyEquivalent: "").target = self
         }
+        if let snoozeTitle {
+            menu.addItem(.separator())
+            menu.addItem(withTitle: blockedTitle.stringValue, action: nil, keyEquivalent: "")
+            menu.addItem(withTitle: snoozeTitle, action: #selector(snooze), keyEquivalent: "").target = self
+        }
         item.menu = menu
     }
 
@@ -357,9 +415,30 @@ final class FocusPanel: NSObject, NSWindowDelegate {
         status?.button?.title = countdown.stringValue
     }
 
+    private var snoozeTitle: String? {
+        guard lastBlocked != nil, store.snoozeDuration != .disabled, store.current?.paused == false else { return nil }
+        return "Snooze for " + store.snoozeDuration.title
+    }
+
+    func refreshSnooze() {
+        if !editing, let session = store.current { display(session) }
+    }
+
+    @objc private func snooze() {
+        guard let lastBlocked, store.snooze(lastBlocked.target) else { refreshSnooze(); return }
+        self.lastBlocked = nil
+        blockedTitle.stringValue = ""
+        refreshSnooze()
+        if let app = lastBlocked.application, !app.isTerminated {
+            app.unhide()
+            app.activate(options: [])
+        }
+    }
+
     @objc private func restart() {
         guard let session = store.restart() else { complete(); return }
         editing = false
+        lastBlocked = nil
         blockedTitle.stringValue = ""
         display(session)
         watch()
@@ -367,6 +446,8 @@ final class FocusPanel: NSObject, NSWindowDelegate {
 
     @objc private func complete() {
         store.complete()
+        lastBlocked = nil
+        blockedTitle.stringValue = ""
         editing = false
         removeMenu()
         watch()
