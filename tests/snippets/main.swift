@@ -182,3 +182,26 @@ for invalid in ["{date offset=1}", "{clipboard offset=+1d}", "{clipboard offset=
     precondition(expanded(invalid) == invalid)
 }
 print("Offsets use chronological captured entries across pins, non-text and recopies, with one snapshot and recording opt-in")
+
+func referenceFixture(_ name: String, _ text: String) -> Snippet {
+    Snippet(id: UUID(), name: name, keyword: "", body: text)
+}
+let signature = referenceFixture("Chữ ký", #"{day format="EEEE"} {clipboard}"#)
+let greeting = referenceFixture("Greeting", #"Hi {snippet name="Chữ ký" | uppercase} / {clipboard}"#)
+var clipboardReads = 0
+let referenceOutput = greeting.render(at: spring, timeZone: pacific, references: [signature]) {
+    clipboardReads += 1
+    return "coffee"
+}
+precondition(referenceOutput == "Hi SATURDAY COFFEE / coffee" && clipboardReads == 1)
+let nested = referenceFixture("Nested", #"{snippet name="Chữ ký"}"#)
+let indirect = referenceFixture("Indirect", #"{snippet name="Nested"}"#)
+precondition(indirect.render(references: [nested, signature]) == indirect.body)
+let circular = referenceFixture("Chữ ký", #"{snippet name="Greeting"}"#)
+precondition(greeting.render(references: [circular, greeting], clipboard: { "x" }) == #"Hi {snippet name="Chữ ký" | uppercase} / x"#)
+for invalid in [#"{snippet name="Missing"}"#, #"{snippet name="Self"}"#, #"{snippet name="Ambiguous"}"#, #"{snippet name=Demo}"#, #"{snippet name=""}"#, #"{snippet name="Demo" | unrecognized}"#] {
+    let stored = referenceFixture("Self", invalid)
+    let duplicates = [referenceFixture("Ambiguous", "one"), referenceFixture("Ambiguous", "two")]
+    precondition(stored.render(references: [stored, signature] + duplicates) == invalid)
+}
+print("One-level Snippet references, modifiers, shared clipboard snapshot and unresolved placeholders passed")

@@ -10,7 +10,7 @@ struct Snippet: Codable, Equatable {
     static let dateExample = #"{date format="yyyyMMdd"}_"#
     static let maxKeywordUnits = 64
     private enum Token: String { case date, time, datetime, day, uuid, clipboard }
-    private enum Field: String { case token, options, format, offset, locale, modifiers }
+    private enum Field: String { case token, options, format, offset, locale, modifiers, name }
     typealias ClipboardHistorySnapshot = () -> (Int) -> String?
     private static let historyOffset = #"[0-9]+"#
     private static let historyPrefix = "offset="
@@ -22,7 +22,9 @@ struct Snippet: Codable, Equatable {
     private static let unicodeOptions = try! NSRegularExpression(pattern: #"^(?:[a-z0-9]{3,8}(?:-|$))*(?:[a-z0-9][a-z](?:-[a-z0-9]{3,8})*(?:-|$))*$"#)
     private static let systemLocales = Set(Locale.availableIdentifiers.map { $0.replacingOccurrences(of: "_", with: "-").lowercased() })
     private static let attribute = #"format="(?<format>[^"\r\n]+)"|offset=(?<offset>\#(offsetValue)|\#(historyOffset))|\#(localeAttribute)"#
-    private static let tokenPattern = try! NSRegularExpression(pattern: #"\{(?<token>date|time|datetime|day|uuid|clipboard)(?<options>(?: +(?:\#(attribute)))*)(?<modifiers>\#(PlaceholderModifier.chainPattern))\}"#)
+    private static let reference = #"snippet +name="(?<name>[^"\r\n]+)""#
+    private static let referencePattern = try! NSRegularExpression(pattern: #"\{\#(reference)\#(PlaceholderModifier.chainPattern)\}"#)
+    private static let tokenPattern = try! NSRegularExpression(pattern: #"\{(?:(?<token>date|time|datetime|day|uuid|clipboard)(?<options>(?: +(?:\#(attribute)))*)|\#(reference))(?<modifiers>\#(PlaceholderModifier.chainPattern))\}"#)
     private static let attributePattern = try! NSRegularExpression(pattern: attribute)
     private static let fixedLocale = Locale(identifier: "en_US_POSIX")
     private static let weekdayTemplate = "EEEE"
@@ -36,16 +38,27 @@ struct Snippet: Codable, Equatable {
         TransferSnippet(name: name, text: body, keyword: keyword.isEmpty ? nil : keyword)
     }
 
-    func render(at date: Date = Date(), timeZone: TimeZone = .current, history: ClipboardHistorySnapshot = { { _ in nil } }, clipboard: () -> String? = { NSPasteboard.general.string(forType: .string) }) -> String {
+    func render(at date: Date = Date(), timeZone: TimeZone = .current, references: [Snippet] = [], history: ClipboardHistorySnapshot = { { _ in nil } }, clipboard: () -> String? = { NSPasteboard.general.string(forType: .string) }) -> String {
         lazy var snapshot = clipboard() ?? ""
         lazy var lookup = history()
         let source = body as NSString
         let result = NSMutableString(string: body)
         for match in Self.tokenPattern.matches(in: body, range: NSRange(location: 0, length: source.length)).reversed() {
-            guard let token = Token(rawValue: source.substring(with: match.range(withName: Field.token.rawValue))) else { continue }
-            let attributes = source.substring(with: match.range(withName: Field.options.rawValue))
+            let referenceName = match.range(withName: Field.name.rawValue)
             let modifiers = source.substring(with: match.range(withName: Field.modifiers.rawValue))
-            guard var value = Self.value(token, attributes: attributes, date: date, zone: timeZone, clipboard: snapshot, history: lookup) else { continue }
+            var value: String
+            if referenceName.location != NSNotFound {
+                let name = source.substring(with: referenceName)
+                var candidates = references.lazy.filter { $0.name == name }.makeIterator()
+                guard let target = candidates.next(), candidates.next() == nil, target.id != id,
+                      Self.referencePattern.firstMatch(in: target.body, range: NSRange(target.body.startIndex..., in: target.body)) == nil else { continue }
+                value = target.render(at: date, timeZone: timeZone, history: { lookup }, clipboard: { snapshot })
+            } else {
+                guard let token = Token(rawValue: source.substring(with: match.range(withName: Field.token.rawValue))) else { continue }
+                let attributes = source.substring(with: match.range(withName: Field.options.rawValue))
+                guard let rendered = Self.value(token, attributes: attributes, date: date, zone: timeZone, clipboard: snapshot, history: lookup) else { continue }
+                value = rendered
+            }
             if !value.isEmpty {
                 for name in modifiers.split(separator: PlaceholderModifier.separator) {
                     guard let modifier = PlaceholderModifier(rawValue: name.trimmingCharacters(in: .whitespaces)),
@@ -58,8 +71,8 @@ struct Snippet: Codable, Equatable {
         return result as String
     }
 
-    func copy(to board: NSPasteboard, history: ClipboardHistorySnapshot = { { _ in nil } }) -> Bool {
-        let rendered = render(history: history) { board.string(forType: .string) }
+    func copy(to board: NSPasteboard, references: [Snippet] = [], history: ClipboardHistorySnapshot = { { _ in nil } }) -> Bool {
+        let rendered = render(references: references, history: history) { board.string(forType: .string) }
         board.clearContents()
         return board.setString(rendered, forType: .string)
     }
@@ -279,7 +292,7 @@ final class SnippetExpansion {
         let range = CFRange(location: caret.location - length, length: length)
         guard let suffix = text(in: range, of: element), let matched = matchSnippetKeyword(suffix: suffix, keywords: candidates.map(\.keyword)),
               let snippet = candidates.first(where: { $0.keyword == matched }) else { return }
-        let rendered = snippet.render(history: history)
+        let rendered = snippet.render(references: library.items, history: history)
         guard NSWorkspace.shared.frontmostApplication == app, let current = attribute(focus, of: application),
               CFEqual(current, element), let latest = selection(of: element),
               caret.location == latest.location, latest.length == 0 else { return }
