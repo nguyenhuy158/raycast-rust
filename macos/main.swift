@@ -13,6 +13,65 @@ private enum Layout {
     static let cellID = NSUserInterfaceItemIdentifier("application")
 }
 
+private final class FooterButton: NSButton {
+    private static let padding: CGFloat = 6
+    private static let radius: CGFloat = 6
+    private let caption = NSTextField(labelWithString: "")
+    private let labels = NSStackView()
+
+    init(_ title: String, keys: [String]) {
+        super.init(frame: .zero)
+        isBordered = false
+        caption.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+        caption.setAccessibilityElement(false)
+        labels.spacing = 2
+        labels.addArrangedSubview(caption)
+        labels.setCustomSpacing(Self.padding, after: caption)
+        for key in keys {
+            let badge = ActionKeycap(labelWithString: key)
+            badge.font = .preferredFont(forTextStyle: .caption1)
+            badge.setAccessibilityElement(false)
+            labels.addArrangedSubview(badge)
+        }
+        addSubview(labels)
+        updateTitle(title)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func updateTitle(_ text: String) {
+        title = text
+        caption.stringValue = text
+        isHidden = text.isEmpty
+        invalidateIntrinsicContentSize()
+        needsLayout = true
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let fit = labels.fittingSize
+        return NSSize(width: fit.width + Self.padding * 2, height: fit.height + Self.padding)
+    }
+
+    override var isEnabled: Bool {
+        didSet { labels.alphaValue = isEnabled ? 1 : NSColor.disabledControlTextColor.alphaComponent }
+    }
+
+    override func layout() {
+        super.layout()
+        let fit = labels.fittingSize
+        labels.frame = NSRect(x: Self.padding, y: (bounds.height - fit.height) / 2, width: fit.width, height: fit.height)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if state == .on || isHighlighted {
+            NSColor.quaternaryLabelColor.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: Self.radius, yRadius: Self.radius).fill()
+        }
+    }
+}
+
 private enum PackageAction {
     static let title = "Show Package Contents"
     static let directory = "Contents"
@@ -153,8 +212,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private let table = NSTableView()
     private let footer = NSTextField(labelWithString: "")
     private let section = NSTextField(labelWithString: "Results")
-    private let actions = NSButton(title: "Actions  ⌘ K", target: nil, action: nil)
-    private let openButton = NSButton(title: "Open Application  ↵", target: nil, action: nil)
+    private let actions = FooterButton("Actions", keys: ["⌘", "K"])
+    private let openButton = FooterButton("Open Application", keys: ["↵"])
     private var shortcutHint: String?
     private var settings: LauncherSettings?
     private lazy var commandKeys = CommandHotkeys { [weak self] in self?.runCommandShortcut($0) }
@@ -271,8 +330,12 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         emojiGrid.groups.action = #selector(filterEmoji)
         emojiGrid.changed = { [weak self] in self?.updatePrimaryAction() }
         emojiGrid.activated = { [weak self] in self?.openSelection() }
-        let controls = NSStackView(views: [clipboardTypes, openButton, actions])
-        controls.spacing = Layout.inset
+        let separator = NSBox()
+        separator.boxType = .separator
+        separator.widthAnchor.constraint(equalToConstant: 1).isActive = true
+        separator.heightAnchor.constraint(equalToConstant: Layout.inset).isActive = true
+        let controls = NSStackView(views: [clipboardTypes, openButton, separator, actions])
+        controls.spacing = Layout.inset / 4
         footer.font = .preferredFont(forTextStyle: .caption1)
         footer.textColor = .secondaryLabelColor
         for view in [field, emojiGrid.groups, scroll, emojiGrid, footer, topRule, bottomRule, section, controls] {
@@ -302,7 +365,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
             bottomRule.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
             bottomRule.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             bottomRule.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            controls.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Layout.inset),
+            controls.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Layout.inset / 2),
             controls.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
@@ -646,47 +709,36 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     private func updatePrimaryAction() {
         footer.toolTip = nil
+        let title: String
         switch selectedResult {
-        case .calculation: openButton.title = CalculatorAnswer.copyTitle + "  ↵"
-        case .systemCommand, .windowCommand: openButton.title = "Run Command  ↵"
-        case .meetingReminder: openButton.title = Schedule.joinTitle + "  ↵"
-        case .calendarEvent: openButton.title = "Open Event  ↵"
-        case .calendarEnable: openButton.title = "Enable Access  ↵"
-        case .calendarSettings: openButton.title = "Open Settings  ↵"
-        case .scheduleCommand, .createCalendarEvent: openButton.title = "Open Command  ↵"
-        case .noteDocument: openButton.title = "Open Note  ↵"
-        case .screenshotSearch, .screenshotLatest, .fileCommand: openButton.title = "Open Command  ↵"
+        case .calculation: title = CalculatorAnswer.copyTitle
+        case .systemCommand, .windowCommand: title = "Run Command"
+        case .meetingReminder: title = Schedule.joinTitle
+        case .calendarEvent: title = "Open Event"
+        case .calendarEnable: title = "Enable Access"
+        case .calendarSettings: title = "Open Settings"
+        case .scheduleCommand, .createCalendarEvent: title = "Open Command"
+        case .noteDocument: title = "Open Note"
+        case .screenshotSearch, .screenshotLatest, .fileCommand: title = "Open Command"
         case let .file(file):
-            openButton.title = "Open  ↵"
+            title = "Open"
             footer.stringValue = (file.url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
             footer.lineBreakMode = .byTruncatingMiddle
             footer.toolTip = file.url.path
-        case .queryHeading: openButton.title = ""
-        case .queryAction(let action): openButton.title = action.rawValue + "  ↵"
-        case .snippet: openButton.title = canInsert ? "Paste Snippet  ↵" : "Copy Snippet  ↵"
-        case .exportSnippets, .importSnippets, .createSnippet, .searchSnippets: openButton.title = "Open Command  ↵"
+        case .queryHeading: title = ""
+        case .queryAction(let action): title = action.rawValue
+        case .snippet: title = canInsert ? "Paste Snippet" : "Copy Snippet"
+        case .exportSnippets, .importSnippets, .createSnippet, .searchSnippets: title = "Open Command"
         case let .emoji(item):
-            openButton.title = canInsert ? "Insert Emoji  ↵" : "Copy Emoji  ↵"
+            title = canInsert ? "Insert Emoji" : "Copy Emoji"
             footer.stringValue = (emojiGrid.pinned(item) ? "Pinned · " : "") + item.name
-        case .application: openButton.title = "Open Application  ↵"
-        case .quicklink: openButton.title = "Open Quicklink  ↵"
-        case .quickAICommand, .emojiCommand, .searchQuicklinks, .createQuicklink, .quicklinkTransfer, .notesCommand, .createNote, .createDailyNote, .searchNotes, .focusCommand, .editFocusCommand, .settingsCommand, .sequence, .clipboardCommand: openButton.title = "Open Command  ↵"
-        case .clip: openButton.title = "Paste Entry  ↵"
-        case nil: openButton.title = browsingHistory && !history.active ? "Start Recording" : "Open"
+        case .application: title = "Open Application"
+        case .quicklink: title = "Open Quicklink"
+        case .quickAICommand, .emojiCommand, .searchQuicklinks, .createQuicklink, .quicklinkTransfer, .notesCommand, .createNote, .createDailyNote, .searchNotes, .focusCommand, .editFocusCommand, .settingsCommand, .sequence, .clipboardCommand: title = "Open Command"
+        case .clip: title = "Paste Entry"
+        case nil: title = browsingHistory && !history.active ? "Start Recording" : "Open"
         }
-        applyKeycaps(to: openButton, keys: ["↵"])
-        applyKeycaps(to: actions, keys: ["⌘", "K"])
-    }
-
-    private func applyKeycaps(to button: NSButton, keys: [String]) {
-        let title = NSMutableAttributedString(string: button.title, attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)])
-        for key in keys {
-            let range = (title.string as NSString).range(of: key, options: .backwards)
-            if range.location != NSNotFound {
-                title.addAttribute(.backgroundColor, value: NSColor.quaternaryLabelColor, range: range)
-            }
-        }
-        button.attributedTitle = title
+        openButton.updateTitle(title)
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
@@ -959,6 +1011,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         guard let actionPanel else { return }
         actionPanel.removeFromSuperview()
         self.actionPanel = nil
+        actions.state = .off
         panel.makeFirstResponder(field)
     }
 
@@ -1111,6 +1164,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelega
         }
         let cell = table.selectedRow >= 0 ? table.view(atColumn: 0, row: table.selectedRow, makeIfNecessary: true) as? NSTableCellView : nil
         let context = cell?.textField?.stringValue ?? section.stringValue
+        actions.state = .on
         actionPanel = ActionPanel(items: menu.items, title: context, in: container, above: Layout.footerHeight) { [weak self] item in
             guard let self else { return }
             self.closeActions()
