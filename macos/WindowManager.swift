@@ -18,6 +18,8 @@ enum WindowCommand: String, CaseIterable {
     case bottomRightSixth = "Bottom Right Sixth"
     case maximize = "Maximize", center = "Center", restore = "Restore"
 
+    case nextDisplay = "Move to Next Display", previousDisplay = "Move to Previous Display"
+
     static let category = "Window Management"
     var placement: WindowPlacement? {
         switch self {
@@ -42,6 +44,8 @@ enum WindowCommand: String, CaseIterable {
         case .bottomRightSixth: return .bottomRightSixth
         case .maximize: return .maximize
         case .center: return .center
+        case .nextDisplay: return .nextDisplay
+        case .previousDisplay: return .previousDisplay
         case .restore: return nil
         }
     }
@@ -80,6 +84,7 @@ final class WindowManager {
         if let placement = command.placement {
             let top = CGDisplayBounds(CGMainDisplayID()).height
             let displays = NSScreen.screens.map { Self.display($0.frame, visible: $0.visibleFrame, primaryTop: top) }
+            if (command == .nextDisplay || command == .previousDisplay) && displays.count < 2 { return "Connect another display to move this window." }
             let gaps = WindowGapPreferences()
             guard let result = windowFrame(window: WindowRect(original), displays: displays, placement: placement, windowGap: gaps.windowGap, screenGap: gaps.screenGap) else { return "No usable display found." }
             desired = result.rect

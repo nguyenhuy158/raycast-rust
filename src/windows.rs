@@ -35,6 +35,8 @@ pub enum WindowPlacement {
     BottomRightSixth,
     Maximize,
     Center,
+    NextDisplay,
+    PreviousDisplay,
 }
 
 impl WindowRect {
@@ -44,6 +46,18 @@ impl WindowRect {
             .all(f64::is_finite)
             && self.width > 0.0
             && self.height > 0.0
+    }
+
+    fn near(self, other: Self) -> bool {
+        const FRAME_TOLERANCE: f64 = 1.0;
+        [
+            self.x - other.x,
+            self.y - other.y,
+            self.width - other.width,
+            self.height - other.height,
+        ]
+        .into_iter()
+        .all(|delta| delta.abs() <= FRAME_TOLERANCE)
     }
 
     fn overlap(&self, other: &Self) -> f64 {
@@ -74,20 +88,99 @@ pub fn window_frame(
         window.x + window.width / 2.0,
         window.y + window.height / 2.0,
     );
-    let area = displays
+    let displays: Vec<_> = displays
         .into_iter()
         .filter(|d| d.frame.valid() && d.work.valid())
-        .max_by(|a, b| {
-            window
-                .overlap(&a.frame)
-                .total_cmp(&window.overlap(&b.frame))
-                .then_with(|| {
-                    b.frame
-                        .distance(center)
-                        .total_cmp(&a.frame.distance(center))
-                })
-        })?
-        .work;
+        .collect();
+    let (index, source) = displays.iter().enumerate().max_by(|(_, a), (_, b)| {
+        window
+            .overlap(&a.frame)
+            .total_cmp(&window.overlap(&b.frame))
+            .then_with(|| {
+                b.frame
+                    .distance(center)
+                    .total_cmp(&a.frame.distance(center))
+            })
+    })?;
+    use WindowPlacement::*;
+    if matches!(placement, NextDisplay | PreviousDisplay) {
+        if displays.len() < 2 {
+            return None;
+        }
+        let offset = if matches!(placement, NextDisplay) {
+            1
+        } else {
+            displays.len() - 1
+        };
+        let destination = displays[(index + offset) % displays.len()].work;
+        for tile in [
+            Maximize,
+            LeftHalf,
+            RightHalf,
+            TopHalf,
+            BottomHalf,
+            TopLeftQuarter,
+            TopRightQuarter,
+            BottomLeftQuarter,
+            BottomRightQuarter,
+            FirstThird,
+            CenterThird,
+            LastThird,
+            FirstTwoThirds,
+            LastTwoThirds,
+            TopLeftSixth,
+            TopCenterSixth,
+            TopRightSixth,
+            BottomLeftSixth,
+            BottomCenterSixth,
+            BottomRightSixth,
+        ] {
+            let original = tile_frame(window, source.work, tile, window_gap, screen_gap);
+            if original.is_some_and(|frame| frame.near(window)) {
+                return tile_frame(window, destination, tile, window_gap, screen_gap);
+            }
+        }
+        let scale = (destination.width / window.width)
+            .min(destination.height / window.height)
+            .min(1.0);
+        let width = window.width * scale;
+        let height = window.height * scale;
+        let offset = |position: f64, available: f64, space: f64| {
+            if available > 0.0 {
+                (position / available).clamp(0., 1.) * space
+            } else {
+                space / 2.
+            }
+        };
+        return Some(WindowRect {
+            x: destination.x
+                + offset(
+                    window.x - source.work.x,
+                    source.work.width - window.width,
+                    (destination.width - width).max(0.),
+                )
+                .round(),
+            y: destination.y
+                + offset(
+                    window.y - source.work.y,
+                    source.work.height - window.height,
+                    (destination.height - height).max(0.),
+                )
+                .round(),
+            width,
+            height,
+        });
+    }
+    tile_frame(window, source.work, placement, window_gap, screen_gap)
+}
+
+fn tile_frame(
+    window: WindowRect,
+    area: WindowRect,
+    placement: WindowPlacement,
+    window_gap: u32,
+    screen_gap: u32,
+) -> Option<WindowRect> {
     let mut target = area;
     use WindowPlacement::*;
     if matches!(placement, Center) {
@@ -157,6 +250,51 @@ mod tests {
             height,
         }
     }
+    #[test]
+    fn cycles_displays_with_tiled_and_floating_windows() {
+        let small = rect(-800., -100., 800., 600.);
+        let large = rect(0., 25., 1440., 900.);
+        let upper = rect(0., -800., 1200., 800.);
+        let move_to = |frame, direction| {
+            window_frame(
+                frame,
+                [large, small, upper]
+                    .map(|work| WindowDisplay { frame: work, work })
+                    .into(),
+                direction,
+                8,
+                12,
+            )
+            .unwrap()
+        };
+        let half = tile_frame(large, large, WindowPlacement::LeftHalf, 8, 12).unwrap();
+        assert_eq!(
+            move_to(half, WindowPlacement::NextDisplay),
+            tile_frame(small, small, WindowPlacement::LeftHalf, 8, 12).unwrap()
+        );
+        let floating = rect(620., 375., 200., 200.);
+        assert_eq!(
+            move_to(floating, WindowPlacement::NextDisplay),
+            rect(-500., 100., 200., 200.)
+        );
+        let previous = move_to(floating, WindowPlacement::PreviousDisplay);
+        assert_eq!(previous, rect(500., -500., 200., 200.));
+        assert_eq!(move_to(previous, WindowPlacement::NextDisplay), floating);
+        let oversized = move_to(rect(0., 50., 1000., 500.), WindowPlacement::NextDisplay);
+        assert_eq!((oversized.width, oversized.height), (800., 400.));
+        assert!(window_frame(
+            floating,
+            vec![WindowDisplay {
+                frame: large,
+                work: large
+            }],
+            WindowPlacement::NextDisplay,
+            0,
+            0
+        )
+        .is_none());
+    }
+
     #[test]
     fn gaps_separate_adjacent_regions_and_keep_the_external_margin() {
         let area = rect(-1200., 34., 1199., 951.);
