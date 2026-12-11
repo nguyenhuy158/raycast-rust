@@ -4,7 +4,17 @@ private enum NoteEmphasis: String {
     case bold = "b"
     case italic = "i"
 
-    var markers: [String] { self == .bold ? ["**", "__"] : ["_", "*"] }
+    case strikethrough = "s"
+
+    var markers: [String] {
+        switch self {
+        case .bold: ["**", "__"]
+        case .italic: ["_", "*"]
+        case .strikethrough: ["~~"]
+        }
+    }
+
+    var modifiers: NSEvent.ModifierFlags { self == .strikethrough ? [.shift, .command] : .command }
 
     func toggle(in editor: NSTextView) {
         guard let storage = editor.textStorage else { return }
@@ -39,18 +49,21 @@ private enum NoteEmphasis: String {
     }
 
     static func render(_ line: String, in storage: NSTextStorage, at offset: Int) {
-        guard line.contains("*") || line.contains("_"),
+        guard line.contains("*") || line.contains("_") || line.contains("~"),
               let parsed = try? AttributedString(markdown: line, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, appliesSourcePositionAttributes: true)) else { return }
         let bytes = line.utf8
         for run in parsed.runs {
             guard let intent = run.inlinePresentationIntent, let position = run.markdownSourcePosition,
-                  intent.contains(.stronglyEmphasized) || intent.contains(.emphasized),
+                  intent.contains(.stronglyEmphasized) || intent.contains(.emphasized) || intent.contains(.strikethrough),
                   let lower = bytes.index(bytes.startIndex, offsetBy: position.startColumn - 1, limitedBy: bytes.endIndex),
                   let upper = bytes.index(bytes.startIndex, offsetBy: position.endColumn, limitedBy: bytes.endIndex),
                   let start = String.Index(lower, within: line), let end = String.Index(upper, within: line) else { continue }
             var range = NSRange(start..<end, in: line)
             range.location += offset
             guard range.length > 0, let base = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont else { continue }
+            if intent.contains(.strikethrough) {
+                storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
+            }
             var traits = NSFontManager.shared.traits(of: base)
             if intent.contains(.stronglyEmphasized) { traits.insert(.boldFontMask) }
             if intent.contains(.emphasized) { traits.insert(.italicFontMask) }
@@ -73,8 +86,8 @@ private final class NotePanel: NSPanel {
             editor.performTextFinderAction(action)
             return true
         }
-        if modifiers == .command, let editor = firstResponder as? NoteEditor,
-           let key = event.charactersIgnoringModifiers?.lowercased(), let emphasis = NoteEmphasis(rawValue: key) {
+        if let editor = firstResponder as? NoteEditor,
+           let key = event.charactersIgnoringModifiers?.lowercased(), let emphasis = NoteEmphasis(rawValue: key), modifiers == emphasis.modifiers {
             emphasis.toggle(in: editor)
             return true
         }
@@ -271,6 +284,7 @@ final class FloatingNote: NSObject, NSTextViewDelegate, NSTextStorageDelegate, N
         if region.location == 0 { panel.title = NoteDocument.title(for: editor.string) }
         storage.beginEditing()
         let body = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        storage.removeAttribute(.strikethroughStyle, range: region)
         storage.removeAttribute(.paragraphStyle, range: region)
         storage.addAttributes([.font: body, .foregroundColor: NSColor.textColor], range: region)
         var offset = region.location
