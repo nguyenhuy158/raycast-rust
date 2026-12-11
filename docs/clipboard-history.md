@@ -56,3 +56,9 @@ Before changing an existing archive, the app saves a private copy in the **Clipb
 ## Save as Snippet
 
 Select a text entry in Clipboard History, press **⌘K**, and choose **Save as Snippet**. Give it a name and optionally a keyword, edit the prefilled text, then save. Rich text becomes plain text. For a group of text items, each item starts on a new line in its original order. Saving opens the new item in Search Snippets. Cancel returns to the selected clipboard entry.
+
+## Recover cached PNG images
+
+In Clipboard History → Actions, choose **Recover PNG Images from Cache Backup…** and select the backup folder containing the PNGs. The preview counts new images, exact duplicates and skipped PNGs. It reads direct children only, skips links and does not search your Mac. The staging limit is 64 MiB of unique PNG data and 16 MiB per file.
+
+**Recover Images** verifies a private backup of the existing on-disk history before adding new images. Recovered images keep the original PNG bytes and start unpinned with no known copy date. Matching PNGs already in history keep their dates, pins, names and grouping. Cache files alone cannot establish the original order, pins, dates or even whether the source entry still existed in Raycast.
